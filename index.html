@@ -1,0 +1,75 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Paint">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<title>Paint</title>
+<style>
+  *{box-sizing:border-box;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+  html,body{margin:0;height:100%;overflow:hidden;background:#2b2b30;font-family:-apple-system,system-ui,sans-serif;overscroll-behavior:none}
+  #bar{position:fixed;top:0;left:0;right:0;display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:calc(8px + env(safe-area-inset-top)) 12px 8px;background:#1d1d21;color:#eee;z-index:2}
+  #bar button{font-size:16px;padding:8px 14px;border:0;border-radius:10px;background:#3a3a42;color:#fff}
+  #bar button.on{background:#4f7cff}
+  #bar label{display:flex;align-items:center;gap:6px;font-size:14px}
+  input[type=color]{width:40px;height:34px;border:0;padding:0;background:none}
+  input[type=range]{width:140px}
+  #wrap{position:fixed;inset:0;padding-top:var(--bar,60px)}
+  canvas{display:block;width:100%;height:100%;touch-action:none;background:#fff}
+</style>
+</head>
+<body>
+<div id="bar">
+  <button id="brush" class="on">Brush</button>
+  <button id="eraser">Eraser</button>
+  <input type="color" id="color" value="#1a1a1a" aria-label="Color">
+  <label>Size <input type="range" id="size" min="1" max="80" value="8"></label>
+  <button id="undo">Undo</button>
+  <button id="redo">Redo</button>
+  <button id="clear">Clear</button>
+  <button id="save">Save PNG</button>
+</div>
+<div id="wrap"><canvas id="c"></canvas></div>
+<script>
+(function(){
+  const cv=document.getElementById('c'), ctx=cv.getContext('2d');
+  const bar=document.getElementById('bar'), wrap=document.getElementById('wrap');
+  let tool='brush', drawing=false, last=null, undo=[], redo=[];
+  const dpr=Math.min(window.devicePixelRatio||1,2);
+  function fit(){
+    wrap.style.setProperty('--bar',bar.offsetHeight+'px');
+    const w=cv.clientWidth,h=cv.clientHeight; if(!w||!h)return;
+    let snap=null; if(cv.width) { snap=document.createElement('canvas'); snap.width=cv.width; snap.height=cv.height; snap.getContext('2d').drawImage(cv,0,0); }
+    cv.width=Math.round(w*dpr); cv.height=Math.round(h*dpr);
+    ctx.fillStyle='#fff'; ctx.fillRect(0,0,cv.width,cv.height);
+    if(snap) ctx.drawImage(snap,0,0);
+    ctx.lineCap='round'; ctx.lineJoin='round';
+  }
+  window.addEventListener('resize',fit); fit(); setTimeout(fit,100);
+  function snapshot(){ undo.push(ctx.getImageData(0,0,cv.width,cv.height)); if(undo.length>30)undo.shift(); redo=[]; }
+  function pos(e){ const r=cv.getBoundingClientRect(); return {x:(e.clientX-r.left)*dpr,y:(e.clientY-r.top)*dpr,p:e.pointerType==='pen'&&e.pressure>0?e.pressure:0.5}; }
+  function width(p){ const base=+document.getElementById('size').value*dpr; return tool==='eraser'?base*1.5:base*(0.4+p*1.2); }
+  function style(){ ctx.strokeStyle=tool==='eraser'?'#fff':document.getElementById('color').value; ctx.fillStyle=ctx.strokeStyle; }
+  cv.addEventListener('pointerdown',e=>{ e.preventDefault(); cv.setPointerCapture(e.pointerId); snapshot(); drawing=true; last=pos(e); style();
+    ctx.beginPath(); ctx.arc(last.x,last.y,width(last.p)/2,0,Math.PI*2); ctx.fill(); });
+  cv.addEventListener('pointermove',e=>{ if(!drawing)return; e.preventDefault();
+    const evs=e.getCoalescedEvents?e.getCoalescedEvents():[e]; style();
+    for(const ev of (evs.length?evs:[e])){ const p=pos(ev); ctx.lineWidth=width((p.p+last.p)/2); ctx.beginPath(); ctx.moveTo(last.x,last.y); ctx.lineTo(p.x,p.y); ctx.stroke(); last=p; } });
+  const end=e=>{ drawing=false; };
+  cv.addEventListener('pointerup',end); cv.addEventListener('pointercancel',end);
+  document.addEventListener('gesturestart',e=>e.preventDefault());
+  function setTool(t){ tool=t; document.getElementById('brush').classList.toggle('on',t==='brush'); document.getElementById('eraser').classList.toggle('on',t==='eraser'); }
+  document.getElementById('brush').onclick=()=>setTool('brush');
+  document.getElementById('eraser').onclick=()=>setTool('eraser');
+  document.getElementById('undo').onclick=()=>{ if(!undo.length)return; redo.push(ctx.getImageData(0,0,cv.width,cv.height)); ctx.putImageData(undo.pop(),0,0); };
+  document.getElementById('redo').onclick=()=>{ if(!redo.length)return; undo.push(ctx.getImageData(0,0,cv.width,cv.height)); ctx.putImageData(redo.pop(),0,0); };
+  let armed=false;
+  document.getElementById('clear').onclick=function(){ if(!armed){ armed=true; this.textContent='Tap again to clear'; setTimeout(()=>{armed=false;this.textContent='Clear';},2500); return; }
+    armed=false; this.textContent='Clear'; snapshot(); ctx.fillStyle='#fff'; ctx.fillRect(0,0,cv.width,cv.height); };
+  document.getElementById('save').onclick=()=>{ cv.toBlob(b=>{ const u=URL.createObjectURL(b); const w=window.open(u,'_blank'); if(!w){ const a=document.createElement('a'); a.href=u; a.download='painting.png'; a.click(); } }); };
+})();
+</script>
+</body>
+</html>
