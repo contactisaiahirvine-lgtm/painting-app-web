@@ -84,7 +84,7 @@
   const buf=document.createElement('canvas'), bctx=buf.getContext('2d');
   const prev=document.createElement('canvas'), pctx=prev.getContext('2d');
   prev.style.display='none';
-  let buffered=false;
+  let buffered=false, spath=null;
 
   function makeLayer(name){
     const c=document.createElement('canvas'); c.width=W; c.height=H;
@@ -205,7 +205,7 @@
   function hexA(hex,a){ const n=parseInt(hex.slice(1),16); return `rgba(${n>>16&255},${n>>8&255},${n&255},${a})`; }
   function brushAlpha(){ return brush==='marker'?0.55:0.75; }
   function refreshPrev(){ pctx.clearRect(0,0,W,H); pctx.globalAlpha=brushAlpha(); pctx.drawImage(buf,0,0); pctx.globalAlpha=1; }
-  function clearBuf(){ bctx.clearRect(0,0,W,H); pctx.clearRect(0,0,W,H); prev.style.display='none'; buffered=false; }
+  function clearBuf(){ bctx.clearRect(0,0,W,H); pctx.clearRect(0,0,W,H); prev.style.display='none'; buffered=false; spath=null; }
   function commitBuf(){ active.ctx.globalAlpha=brushAlpha(); active.ctx.drawImage(buf,0,0); active.ctx.globalAlpha=1; clearBuf(); }
   function drawTarget(){ return buffered?bctx:active.ctx; }
   function stamp(x,y,p){
@@ -231,6 +231,11 @@
     const c=drawTarget(), base=+$('size').value*dpr, col=$('color').value, pm=(p0+p1)/2;
     if(tool==='eraser'){ c.globalCompositeOperation='destination-out'; c.globalAlpha=1; c.strokeStyle='#000'; c.lineWidth=base*1.5; segLine(c,x0,y0,x1,y1); c.globalCompositeOperation='source-over'; return; }
     c.globalCompositeOperation='source-over';
+    if(brush==='marker'&&buffered){ spath.push([x1,y1]);
+      bctx.clearRect(0,0,W,H); bctx.strokeStyle=col; bctx.lineWidth=base*1.6;
+      bctx.beginPath(); bctx.moveTo(spath[0][0],spath[0][1]);
+      for(let i=1;i<spath.length;i++) bctx.lineTo(spath[i][0],spath[i][1]);
+      bctx.stroke(); return; }
     if(brush==='watercolor'||brush==='airbrush'){
       const dist=Math.hypot(x1-x0,y1-y0), step=Math.max(2,base*0.35), n=Math.max(1,Math.round(dist/step));
       for(let i=1;i<=n;i++){ const t=i/n, x=x0+(x1-x0)*t, y=y0+(y1-y0)*t, p=p0+(p1-p0)*t;
@@ -262,7 +267,7 @@
     try{ stage.setPointerCapture(e.pointerId); }catch(err){}
     snap(); drawing=true; strokeMoved=false; drawId=e.pointerId; sm=null; last=smoothPt(pos(e));
     buffered = tool==='brush' && (brush==='marker'||brush==='pencil');
-    if(buffered){ bctx.clearRect(0,0,W,H); prev.style.display='block'; }
+    if(buffered){ bctx.clearRect(0,0,W,H); bctx.lineCap='round'; bctx.lineJoin='round'; prev.style.display='block'; if(brush==='marker')spath=[[last.x,last.y]]; }
     stamp(last.x,last.y,last.p); if(buffered)refreshPrev(); });
   stage.addEventListener('pointermove',e=>{ if(!ptrs.has(e.pointerId))return; e.preventDefault();
     ptrs.set(e.pointerId,{x:e.clientX,y:e.clientY});
