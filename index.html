@@ -67,7 +67,7 @@
   const dpr=Math.min(window.devicePixelRatio||1,2);
   let layers=[], active=null, tool='brush', drawing=false, last=null, undo=[], redo=[], counter=0, W=0, H=0;
   let view={x:0,y:0,s:1,a:0};
-  const ptrs=new Map(); let drawId=null, g0=null;
+  const ptrs=new Map(); let drawId=null, g0=null, strokeMoved=false;
   function applyView(){ viewEl.style.transform=`translate(${view.x}px,${view.y}px) rotate(${view.a}rad) scale(${view.s})`; }
   const $=id=>document.getElementById(id);
 
@@ -170,7 +170,7 @@
   function style(){ const c=active.ctx; c.globalCompositeOperation=tool==='eraser'?'destination-out':'source-over'; c.strokeStyle=c.fillStyle=tool==='eraser'?'#000':$('color').value; }
   stage.addEventListener('pointerdown',e=>{ e.preventDefault(); ptrs.set(e.pointerId,{x:e.clientX,y:e.clientY});
     if(ptrs.size===2){
-      if(drawing){ drawing=false; drawId=null; scheduleSave(); }
+      if(drawing){ if(!strokeMoved){ const u=undo.pop(); if(u&&layers.indexOf(u.layer)>=0)u.layer.ctx.putImageData(u.data,0,0); } drawing=false; drawId=null; scheduleSave(); }
       const ps=[...ptrs.values()], p1=ps[0], p2=ps[1], r=stage.getBoundingClientRect();
       g0={d:Math.hypot(p2.x-p1.x,p2.y-p1.y), ang:Math.atan2(p2.y-p1.y,p2.x-p1.x),
           mid:{x:(p1.x+p2.x)/2-r.left, y:(p1.y+p2.y)/2-r.top}, view:{...view}};
@@ -178,7 +178,7 @@
     }
     if(ptrs.size!==1||!active.visible)return;
     try{ stage.setPointerCapture(e.pointerId); }catch(err){}
-    snap(); drawing=true; drawId=e.pointerId; last=pos(e); style();
+    snap(); drawing=true; strokeMoved=false; drawId=e.pointerId; last=pos(e); style();
     const c=active.ctx; c.beginPath(); c.arc(last.x,last.y,width(last.p)/2,0,Math.PI*2); c.fill(); });
   stage.addEventListener('pointermove',e=>{ if(!ptrs.has(e.pointerId))return; e.preventDefault();
     ptrs.set(e.pointerId,{x:e.clientX,y:e.clientY});
@@ -196,7 +196,7 @@
       applyView();
       return;
     }
-    if(!drawing||e.pointerId!==drawId)return; const c=active.ctx;
+    if(!drawing||e.pointerId!==drawId)return; const c=active.ctx; strokeMoved=true;
     const evs=e.getCoalescedEvents?e.getCoalescedEvents():[e]; style();
     for(const ev of (evs.length?evs:[e])){ const p=pos(ev); c.lineWidth=width((p.p+last.p)/2); c.beginPath(); c.moveTo(last.x,last.y); c.lineTo(p.x,p.y); c.stroke(); last=p; } });
   const end=e=>{ if(e){ ptrs.delete(e.pointerId); if(ptrs.size<2)g0=null;
