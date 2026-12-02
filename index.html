@@ -47,6 +47,7 @@
 <div id="bar">
   <button id="brush" class="on">Brush ▾</button>
   <button id="eraser">Eraser</button>
+  <button id="smudge">Smudge</button>
   <input type="color" id="color" value="#1a1a1a" aria-label="Color">
   <label>Size <input type="range" id="size" min="1" max="80" value="8"></label>
   <label>Smooth <input type="range" id="smooth" min="0" max="90" value="30"></label>
@@ -208,10 +209,29 @@
   function clearBuf(){ bctx.clearRect(0,0,W,H); pctx.clearRect(0,0,W,H); prev.style.display='none'; buffered=false; spath=null; }
   function commitBuf(){ active.ctx.globalAlpha=brushAlpha(); active.ctx.drawImage(buf,0,0); active.ctx.globalAlpha=1; clearBuf(); }
   function drawTarget(){ return buffered?bctx:active.ctx; }
+  const spc=document.createElement('canvas'), spx=spc.getContext('2d');
+  let sR=0;
+  function smudgeGrab(x,y){
+    const R=sR;
+    spc.width=2*R; spc.height=2*R;
+    spx.clearRect(0,0,2*R,2*R);
+    spx.drawImage(active.canvas, x-R, y-R, 2*R, 2*R, 0, 0, 2*R, 2*R);
+    spx.globalCompositeOperation='destination-in';
+    const g=spx.createRadialGradient(R,R,0,R,R,R);
+    g.addColorStop(0,'rgba(0,0,0,1)'); g.addColorStop(0.65,'rgba(0,0,0,0.85)'); g.addColorStop(1,'rgba(0,0,0,0)');
+    spx.fillStyle=g; spx.fillRect(0,0,2*R,2*R);
+    spx.globalCompositeOperation='source-over';
+  }
+  function smudgeStamp(x,y){
+    active.ctx.globalAlpha=0.55;
+    active.ctx.drawImage(spc, x-sR, y-sR);
+    active.ctx.globalAlpha=1;
+  }
   function stamp(x,y,p){
     const c=drawTarget(), base=+$('size').value*dpr, col=$('color').value;
     if(tool==='eraser'){ c.globalCompositeOperation='destination-out'; c.globalAlpha=1; c.fillStyle='#000';
       c.beginPath(); c.arc(x,y,base*0.75,0,7); c.fill(); c.globalCompositeOperation='source-over'; return; }
+    if(tool==='smudge'){ sR=Math.max(4,Math.round(base*1.2)); smudgeGrab(x,y); smudgeStamp(x,y); return; }
     c.globalCompositeOperation='source-over';
     if(brush==='watercolor'){ const R=base*(1+p*0.8);
       const g=c.createRadialGradient(x,y,0,x,y,R); g.addColorStop(0,hexA(col,0.14)); g.addColorStop(1,hexA(col,0));
@@ -230,6 +250,8 @@
   function drawSeg(x0,y0,p0,x1,y1,p1){
     const c=drawTarget(), base=+$('size').value*dpr, col=$('color').value, pm=(p0+p1)/2;
     if(tool==='eraser'){ c.globalCompositeOperation='destination-out'; c.globalAlpha=1; c.strokeStyle='#000'; c.lineWidth=base*1.5; segLine(c,x0,y0,x1,y1); c.globalCompositeOperation='source-over'; return; }
+    if(tool==='smudge'){ const dist=Math.hypot(x1-x0,y1-y0), step=Math.max(2,sR*0.5), n=Math.max(1,Math.round(dist/step));
+      for(let i=1;i<=n;i++){ const t=i/n, x=x0+(x1-x0)*t, y=y0+(y1-y0)*t; smudgeStamp(x,y); smudgeGrab(x,y); } return; }
     c.globalCompositeOperation='source-over';
     if(brush==='marker'&&buffered){ spath.push([x1,y1]);
       bctx.clearRect(0,0,W,H); bctx.strokeStyle=col; bctx.lineWidth=base*1.6;
@@ -300,10 +322,11 @@
   Object.keys(brushNames).forEach(b=>{ const btn=document.createElement('button'); btn.textContent=brushNames[b];
     btn.onclick=()=>{ brush=b; tool='brush'; $('brush').textContent=brushNames[b]+' ▾'; refreshToolUI(); bmenu.classList.add('hide'); };
     bmenu.appendChild(btn); });
-  function refreshToolUI(){ $('brush').classList.toggle('on',tool==='brush'); $('eraser').classList.toggle('on',tool==='eraser');
+  function refreshToolUI(){ $('brush').classList.toggle('on',tool==='brush'); $('eraser').classList.toggle('on',tool==='eraser'); $('smudge').classList.toggle('on',tool==='smudge');
     [...bmenu.children].forEach((ch,i)=>ch.classList.toggle('on', Object.keys(brushNames)[i]===brush && tool==='brush')); }
   $('brush').onclick=()=>{ if(tool!=='brush'){ tool='brush'; refreshToolUI(); } $('amenu').classList.add('hide'); bmenu.classList.toggle('hide'); };
   $('eraser').onclick=()=>{ tool='eraser'; refreshToolUI(); bmenu.classList.add('hide'); };
+  $('smudge').onclick=()=>{ tool='smudge'; refreshToolUI(); bmenu.classList.add('hide'); $('amenu').classList.add('hide'); };
   $('undo').onclick=()=>{ const u=undo.pop(); if(!u||layers.indexOf(u.layer)<0)return; redo.push({layer:u.layer,data:u.layer.ctx.getImageData(0,0,W,H)}); u.layer.ctx.putImageData(u.data,0,0); scheduleSave(); };
   $('redo').onclick=()=>{ const u=redo.pop(); if(!u||layers.indexOf(u.layer)<0)return; undo.push({layer:u.layer,data:u.layer.ctx.getImageData(0,0,W,H)}); u.layer.ctx.putImageData(u.data,0,0); scheduleSave(); };
   let armed=false;
