@@ -42,6 +42,14 @@
   #amenu{right:12px}
   #bmenu.hide,#amenu.hide{display:none}
   #bmenu button.on{background:#4f7cff}
+  #color{display:none}
+  #swatchbtn{width:34px;height:34px;border-radius:9px;border:2px solid #ffffff55;background:#1a1a1a;flex:none}
+  #cmenu{position:fixed;top:64px;left:12px;display:flex;flex-direction:column;gap:8px;background:#1d1d21ee;border-radius:14px;padding:12px;z-index:4;color:#eee;font-size:13px}
+  #cmenu.hide{display:none}
+  #cmenu canvas{border-radius:8px;touch-action:none;display:block}
+  #swatches{display:flex;flex-wrap:wrap;gap:6px;max-width:204px}
+  .sw{width:26px;height:26px;border-radius:7px;border:2px solid #ffffff44;padding:0}
+  #cmenu button{font-size:14px;padding:7px 12px}
 </style>
 </head>
 <body>
@@ -50,6 +58,7 @@
   <button id="eraser">Eraser</button>
   <button id="smudge">Smudge</button>
   <input type="color" id="color" value="#1a1a1a" aria-label="Color">
+  <div id="swatchbtn" aria-label="Color picker"></div>
   <label>Size <input type="range" id="size" min="1" max="80" value="8"></label>
   <label>Smooth <input type="range" id="smooth" min="0" max="90" value="30"></label>
   <button id="undo">Undo</button>
@@ -79,6 +88,13 @@
   <button id="new">New canvas</button>
   <button id="fit">Fit view</button>
   <button id="save">Save PNG</button>
+</div>
+<div id="cmenu" class="hide">
+  <canvas id="svpad" width="204" height="150"></canvas>
+  <canvas id="huestrip" width="204" height="18"></canvas>
+  <div id="swatches"></div>
+  <button id="addsw">+ Save color</button>
+  <button id="dropper">Eyedropper</button>
 </div>
 <script>
 (function(){
@@ -321,6 +337,7 @@
     if(!sm){ sm={...p}; return sm; }
     sm.x+=(p.x-sm.x)*k; sm.y+=(p.y-sm.y)*k; sm.p+=(p.p-sm.p)*k; return sm; }
   stage.addEventListener('pointerdown',e=>{ e.preventDefault(); ptrs.set(e.pointerId,{x:e.clientX,y:e.clientY});
+    if(picking){ ptrs.delete(e.pointerId); const pp=pos(e); sampleColor(pp.x,pp.y); picking=false; return; }
     if(ptrs.size===2){
       if(drawing){ if(!strokeMoved){ if(buffered)clearBuf(); else { const u=undo.pop(); if(u&&layers.indexOf(u.layer)>=0)u.layer.ctx.putImageData(u.data,0,0); } } else if(buffered)commitBuf(); drawing=false; drawId=null; scheduleSave(); }
       const ps=[...ptrs.values()], p1=ps[0], p2=ps[1], r=stage.getBoundingClientRect();
@@ -390,6 +407,59 @@
       else x.drawImage(l.canvas,0,0); }
     x.globalCompositeOperation='source-over'; x.globalAlpha=1;
     o.toBlob(b=>{ const u=URL.createObjectURL(b); const w=window.open(u,'_blank'); if(!w){ const a=document.createElement('a'); a.href=u; a.download='painting.png'; a.click(); } }); };
+
+  // --- color tools: wheel popover, palette, eyedropper ---
+  let picking=false, hsv={h:0,s:0,v:0.1};
+  function hexToRgb(hex){ const n=parseInt(hex.slice(1),16); return [n>>16&255,n>>8&255,n&255]; }
+  function rgbToHex(r,g,b){ return '#'+[r,g,b].map(v=>Math.max(0,Math.min(255,Math.round(v))).toString(16).padStart(2,'0')).join(''); }
+  function rgb2hsv(r,g,b){ r/=255;g/=255;b/=255; const mx=Math.max(r,g,b),mn=Math.min(r,g,b),d=mx-mn;
+    let h=0; if(d){ if(mx===r)h=((g-b)/d)%6; else if(mx===g)h=(b-r)/d+2; else h=(r-g)/d+4; h*=60; if(h<0)h+=360; }
+    return {h, s:mx?d/mx:0, v:mx}; }
+  function hsv2rgb(h,s,v){ const c=v*s, xx=c*(1-Math.abs((h/60)%2-1)), m=v-c; let r=0,g=0,b=0;
+    if(h<60){r=c;g=xx;} else if(h<120){r=xx;g=c;} else if(h<180){g=c;b=xx;} else if(h<240){g=xx;b=c;} else if(h<300){r=xx;b=c;} else {r=c;b=xx;}
+    return [(r+m)*255,(g+m)*255,(b+m)*255]; }
+  function updateSwatch(){ $('swatchbtn').style.background=$('color').value; }
+  const svp=$('svpad'), svx=svp.getContext('2d'), hues=$('huestrip'), hux=hues.getContext('2d');
+  function drawHue(){ const w=hues.width,h=hues.height;
+    for(let i=0;i<w;i++){ hux.fillStyle=`hsl(${i/w*360},100%,50%)`; hux.fillRect(i,0,1,h); }
+    hux.fillStyle='#fff'; hux.fillRect(Math.round(hsv.h/360*(w-3)),0,3,h); }
+  function drawSV(){ const w=svp.width,h=svp.height; const rgb=hsv2rgb(hsv.h,1,1);
+    const gx=svx.createLinearGradient(0,0,w,0); gx.addColorStop(0,'#fff'); gx.addColorStop(1,rgbToHex(rgb[0],rgb[1],rgb[2]));
+    svx.fillStyle=gx; svx.fillRect(0,0,w,h);
+    const gy=svx.createLinearGradient(0,0,0,h); gy.addColorStop(0,'rgba(0,0,0,0)'); gy.addColorStop(1,'#000');
+    svx.fillStyle=gy; svx.fillRect(0,0,w,h);
+    svx.strokeStyle='#fff'; svx.lineWidth=2; svx.beginPath(); svx.arc(hsv.s*w,(1-hsv.v)*h,6,0,7); svx.stroke(); }
+  function applyHsv(){ const rgb=hsv2rgb(hsv.h,hsv.s,hsv.v); $('color').value=rgbToHex(rgb[0],rgb[1],rgb[2]); updateSwatch(); drawSV(); drawHue(); }
+  function setColorHex(hex){ $('color').value=hex; const rgb=hexToRgb(hex); hsv=rgb2hsv(rgb[0],rgb[1],rgb[2]); updateSwatch(); drawSV(); drawHue(); }
+  function padDrag(el,fn){ el.addEventListener('pointerdown',e=>{ e.preventDefault(); try{el.setPointerCapture(e.pointerId);}catch(err){}
+    const r=el.getBoundingClientRect();
+    const go=ev=>{ const x=Math.min(1,Math.max(0,(ev.clientX-r.left)/r.width)), y=Math.min(1,Math.max(0,(ev.clientY-r.top)/r.height)); fn(x,y); };
+    go(e);
+    const mv=ev=>go(ev);
+    const up=()=>{ el.removeEventListener('pointermove',mv); el.removeEventListener('pointerup',up); el.removeEventListener('pointercancel',up); };
+    el.addEventListener('pointermove',mv); el.addEventListener('pointerup',up); el.addEventListener('pointercancel',up); }); }
+  padDrag(svp,(x,y)=>{ hsv.s=x; hsv.v=1-y; applyHsv(); });
+  padDrag(hues,(x,y)=>{ hsv.h=x*360; applyHsv(); });
+  let palette=[]; try{ palette=JSON.parse(localStorage.getItem('paint-palette')||'[]'); }catch(e){}
+  function savePalette(){ try{ localStorage.setItem('paint-palette',JSON.stringify(palette)); }catch(e){} }
+  function renderSwatches(){ const w=$('swatches'); w.innerHTML='';
+    palette.forEach((hex,i)=>{ const b=document.createElement('button'); b.className='sw'; b.style.background=hex; b.title=hex+' (double-tap removes)';
+      b.onclick=()=>setColorHex(hex);
+      b.ondblclick=()=>{ palette.splice(i,1); savePalette(); renderSwatches(); };
+      w.appendChild(b); }); }
+  $('addsw').onclick=()=>{ const c=$('color').value; if(!palette.includes(c))palette.push(c); savePalette(); renderSwatches(); };
+  $('dropper').onclick=()=>{ picking=true; $('cmenu').classList.add('hide'); };
+  function compositeInto(x){ x.fillStyle='#fff'; x.fillRect(0,0,W,H);
+    for(let i=0;i<layers.length;i++){ const l=layers[i]; if(!l.visible)continue;
+      x.globalAlpha=l.opacity; x.globalCompositeOperation=(l.blend&&l.blend!=='normal')?l.blend:'source-over';
+      x.drawImage((l.clipped&&i>0&&l.proxy)?l.proxy:l.canvas,0,0); }
+    x.globalCompositeOperation='source-over'; x.globalAlpha=1; }
+  function sampleColor(px,py){ const o=document.createElement('canvas'); o.width=W; o.height=H; const x=o.getContext('2d'); compositeInto(x);
+    const d=x.getImageData(Math.max(0,Math.min(W-1,Math.round(px))),Math.max(0,Math.min(H-1,Math.round(py))),1,1).data;
+    setColorHex(rgbToHex(d[0],d[1],d[2])); }
+  $('swatchbtn').onclick=()=>{ const rgb=hexToRgb($('color').value); hsv=rgb2hsv(rgb[0],rgb[1],rgb[2]);
+    drawSV(); drawHue(); renderSwatches(); $('amenu').classList.add('hide'); bmenu.classList.add('hide'); $('cmenu').classList.toggle('hide'); };
+  updateSwatch();
 
   window.addEventListener('resize',()=>{ fit(); scheduleSave(); });
   (async()=>{ await openDB(); fit(); await loadSaved(); setTimeout(fit,100); })();
