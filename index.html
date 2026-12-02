@@ -35,6 +35,7 @@
   #lctl{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px;align-items:center;font-size:13px}
   #lctl input[type=range]{width:110px}
   #lctl button{padding:5px 10px;font-size:14px}
+  #lctl select{padding:5px 8px;font-size:14px;background:#3a3a42;color:#fff;border:0;border-radius:10px;max-width:130px}
   #saved{position:fixed;left:12px;bottom:calc(10px + env(safe-area-inset-bottom));color:#ffffffaa;font-size:13px;z-index:3;opacity:0;transition:opacity .3s;pointer-events:none}
   #bmenu,#amenu{position:fixed;bottom:calc(34px + env(safe-area-inset-bottom));display:flex;flex-direction:column;gap:6px;background:#1d1d21ee;border-radius:14px;padding:10px;z-index:4}
   #bmenu{left:12px}
@@ -61,6 +62,12 @@
   <div id="pbody">
     <div id="list"></div>
     <div id="lctl">
+      <select id="blend" aria-label="Blend mode">
+        <option value="normal">Normal</option><option value="multiply">Multiply</option><option value="screen">Screen</option><option value="overlay">Overlay</option>
+        <option value="darken">Darken</option><option value="lighten">Lighten</option><option value="color-dodge">Color dodge</option><option value="color-burn">Color burn</option>
+        <option value="hard-light">Hard light</option><option value="soft-light">Soft light</option><option value="difference">Difference</option>
+        <option value="hue">Hue</option><option value="saturation">Saturation</option><option value="color">Color</option><option value="luminosity">Luminosity</option>
+      </select>
       <label>Opacity <input type="range" id="op" min="0" max="100" value="100"></label>
       <button id="dupL">Duplicate</button><button id="delL">Delete</button><button id="clear">Clear</button>
     </div>
@@ -89,12 +96,12 @@
 
   function makeLayer(name){
     const c=document.createElement('canvas'); c.width=W; c.height=H;
-    const L={id:++counter,name:name||('Layer '+counter),canvas:c,ctx:c.getContext('2d'),visible:true,opacity:1};
+    const L={id:++counter,name:name||('Layer '+counter),canvas:c,ctx:c.getContext('2d'),visible:true,opacity:1,blend:'normal'};
     L.ctx.lineCap='round'; L.ctx.lineJoin='round';
     return L;
   }
   function relayer(){
-    layers.forEach(l=>{ l.canvas.style.display=l.visible?'block':'none'; l.canvas.style.opacity=l.opacity; viewEl.appendChild(l.canvas); });
+    layers.forEach(l=>{ l.canvas.style.display=l.visible?'block':'none'; l.canvas.style.opacity=l.opacity; l.canvas.style.mixBlendMode=(l.blend&&l.blend!=='normal')?l.blend:''; viewEl.appendChild(l.canvas); });
     viewEl.appendChild(prev);
   }
   function fit(){
@@ -128,7 +135,7 @@
     saving=true;
     try{
       const ls=[];
-      for(const l of layers) ls.push({name:l.name,visible:l.visible,opacity:l.opacity,blob:await layerBlob(l)});
+      for(const l of layers) ls.push({name:l.name,visible:l.visible,opacity:l.opacity,blend:l.blend||'normal',blob:await layerBlob(l)});
       await putState({v:2,w:W,h:H,counter:counter,active:layers.indexOf(active),layers:ls});
       const el=$('saved'); el.style.opacity=1; clearTimeout(el._t); el._t=setTimeout(()=>{el.style.opacity=0;},1200);
     }catch(e){}
@@ -145,6 +152,7 @@
       const L=makeLayer(sl.name);
       L.visible=sl.visible!==false;
       L.opacity=(typeof sl.opacity==='number')?sl.opacity:1;
+      L.blend=sl.blend||'normal';
       if(sl.blob){ try{ const bmp=await createImageBitmap(sl.blob); L.ctx.drawImage(bmp,0,0,W,H); if(bmp.close)bmp.close(); }catch(e){} }
       made.push(L);
     }
@@ -188,11 +196,13 @@
       d.appendChild(nm); d.appendChild(eye); list.appendChild(d);
     }
     $('op').value=Math.round(active.opacity*100);
+    $('blend').value=active.blend||'normal';
   }
   $('addL').onclick=()=>{ const l=makeLayer(); const i=layers.indexOf(active); layers.splice(i+1,0,l); active=l; relayer(); renderList(); scheduleSave(); };
-  $('dupL').onclick=()=>{ const l=makeLayer(active.name+' copy'); l.ctx.drawImage(active.canvas,0,0); l.opacity=active.opacity; const i=layers.indexOf(active); layers.splice(i+1,0,l); active=l; relayer(); renderList(); scheduleSave(); };
+  $('dupL').onclick=()=>{ const l=makeLayer(active.name+' copy'); l.ctx.drawImage(active.canvas,0,0); l.opacity=active.opacity; l.blend=active.blend||'normal'; const i=layers.indexOf(active); layers.splice(i+1,0,l); active=l; relayer(); renderList(); scheduleSave(); };
   $('delL').onclick=()=>{ if(layers.length<2)return; const i=layers.indexOf(active); active.canvas.remove(); layers.splice(i,1); active=layers[Math.max(0,i-1)]; undo=[];redo=[]; relayer(); renderList(); scheduleSave(); };
   $('op').oninput=()=>{ active.opacity=$('op').value/100; active.canvas.style.opacity=active.opacity; scheduleSave(); };
+  $('blend').onchange=()=>{ active.blend=$('blend').value; relayer(); scheduleSave(); };
   $('togL').onclick=()=>{ const p=$('panel'); p.classList.toggle('min'); $('togL').textContent=p.classList.contains('min')?'+':'–'; };
   $('togL').textContent='–';
 
@@ -339,7 +349,8 @@
     layers.push(makeLayer('Background')); active=layers[0];
     relayer(); renderList(); saveNow(); };
   $('save').onclick=()=>{ const o=document.createElement('canvas'); o.width=W;o.height=H; const x=o.getContext('2d'); x.fillStyle='#fff'; x.fillRect(0,0,W,H);
-    layers.forEach(l=>{ if(l.visible){ x.globalAlpha=l.opacity; x.drawImage(l.canvas,0,0); } });
+    layers.forEach(l=>{ if(l.visible){ x.globalAlpha=l.opacity; x.globalCompositeOperation=(l.blend&&l.blend!=='normal')?l.blend:'source-over'; x.drawImage(l.canvas,0,0); } });
+    x.globalCompositeOperation='source-over'; x.globalAlpha=1;
     o.toBlob(b=>{ const u=URL.createObjectURL(b); const w=window.open(u,'_blank'); if(!w){ const a=document.createElement('a'); a.href=u; a.download='painting.png'; a.click(); } }); };
 
   window.addEventListener('resize',()=>{ fit(); scheduleSave(); });
