@@ -57,6 +57,7 @@
   <button id="brush" class="on">Brush ▾</button>
   <button id="eraser">Eraser</button>
   <button id="smudge">Smudge</button>
+  <button id="fill">Fill</button>
   <input type="color" id="color" value="#1a1a1a" aria-label="Color">
   <div id="swatchbtn" aria-label="Color picker"></div>
   <label>Size <input type="range" id="size" min="1" max="80" value="8"></label>
@@ -338,6 +339,8 @@
     sm.x+=(p.x-sm.x)*k; sm.y+=(p.y-sm.y)*k; sm.p+=(p.p-sm.p)*k; return sm; }
   stage.addEventListener('pointerdown',e=>{ e.preventDefault(); ptrs.set(e.pointerId,{x:e.clientX,y:e.clientY});
     if(picking){ ptrs.delete(e.pointerId); const pp=pos(e); sampleColor(pp.x,pp.y); picking=false; return; }
+    if(tool==='fill'&&ptrs.size===1){ const pp=pos(e); pendingFill={id:e.pointerId,x:pp.x,y:pp.y}; return; }
+    if(ptrs.size>=2)pendingFill=null;
     if(ptrs.size===2){
       if(drawing){ if(!strokeMoved){ if(buffered)clearBuf(); else { const u=undo.pop(); if(u&&layers.indexOf(u.layer)>=0)u.layer.ctx.putImageData(u.data,0,0); } } else if(buffered)commitBuf(); drawing=false; drawId=null; scheduleSave(); }
       const ps=[...ptrs.values()], p1=ps[0], p2=ps[1], r=stage.getBoundingClientRect();
@@ -371,7 +374,8 @@
     const evs=e.getCoalescedEvents?e.getCoalescedEvents():[e];
     for(const ev of (evs.length?evs:[e])){ const p=smoothPt(pos(ev)); drawSeg(last.x,last.y,last.p,p.x,p.y,p.p); last={...p}; }
     if(buffered)refreshPrev(); refreshAllClips(); });
-  const end=e=>{ if(e){ ptrs.delete(e.pointerId); if(ptrs.size<2)g0=null;
+  const end=e=>{ if(e){ if(pendingFill&&e.pointerId===pendingFill.id&&e.type==='pointerup'){ const f=pendingFill; pendingFill=null; doFill(f.x,f.y); } else if(pendingFill&&e.pointerId===pendingFill.id)pendingFill=null;
+    ptrs.delete(e.pointerId); if(ptrs.size<2)g0=null;
     if(e.pointerId===drawId){ drawId=null; if(drawing){ if(buffered)commitBuf(); drawing=false; refreshAllClips(); scheduleSave(); } } } };
   stage.addEventListener('pointerup',end); stage.addEventListener('pointercancel',end);
   $('fit').onclick=()=>{ view={x:0,y:0,s:1,a:0}; applyView(); };
@@ -382,10 +386,11 @@
   Object.keys(brushNames).forEach(b=>{ const btn=document.createElement('button'); btn.textContent=brushNames[b];
     btn.onclick=()=>{ brush=b; tool='brush'; $('brush').textContent=brushNames[b]+' ▾'; refreshToolUI(); bmenu.classList.add('hide'); };
     bmenu.appendChild(btn); });
-  function refreshToolUI(){ $('brush').classList.toggle('on',tool==='brush'); $('eraser').classList.toggle('on',tool==='eraser'); $('smudge').classList.toggle('on',tool==='smudge');
+  function refreshToolUI(){ $('brush').classList.toggle('on',tool==='brush'); $('eraser').classList.toggle('on',tool==='eraser'); $('smudge').classList.toggle('on',tool==='smudge'); $('fill').classList.toggle('on',tool==='fill');
     [...bmenu.children].forEach((ch,i)=>ch.classList.toggle('on', Object.keys(brushNames)[i]===brush && tool==='brush')); }
   $('brush').onclick=()=>{ if(tool!=='brush'){ tool='brush'; refreshToolUI(); } $('amenu').classList.add('hide'); bmenu.classList.toggle('hide'); };
   $('eraser').onclick=()=>{ tool='eraser'; refreshToolUI(); bmenu.classList.add('hide'); };
+  $('fill').onclick=()=>{ tool='fill'; refreshToolUI(); bmenu.classList.add('hide'); $('amenu').classList.add('hide'); };
   $('smudge').onclick=()=>{ tool='smudge'; refreshToolUI(); bmenu.classList.add('hide'); $('amenu').classList.add('hide'); };
   $('undo').onclick=()=>{ const u=undo.pop(); if(!u||layers.indexOf(u.layer)<0)return; redo.push({layer:u.layer,data:u.layer.ctx.getImageData(0,0,W,H)}); u.layer.ctx.putImageData(u.data,0,0); refreshAllClips(); scheduleSave(); };
   $('redo').onclick=()=>{ const u=redo.pop(); if(!u||layers.indexOf(u.layer)<0)return; undo.push({layer:u.layer,data:u.layer.ctx.getImageData(0,0,W,H)}); u.layer.ctx.putImageData(u.data,0,0); refreshAllClips(); scheduleSave(); };
@@ -409,7 +414,26 @@
     o.toBlob(b=>{ const u=URL.createObjectURL(b); const w=window.open(u,'_blank'); if(!w){ const a=document.createElement('a'); a.href=u; a.download='painting.png'; a.click(); } }); };
 
   // --- color tools: wheel popover, palette, eyedropper ---
-  let picking=false, hsv={h:0,s:0,v:0.1};
+  let picking=false, hsv={h:0,s:0,v:0.1}, pendingFill=null;
+  function doFill(px,py){
+    if(!active.visible)return;
+    const sx=Math.round(px), sy=Math.round(py); if(sx<0||sy<0||sx>=W||sy>=H)return;
+    const o=document.createElement('canvas'); o.width=W; o.height=H; const ox=o.getContext('2d'); compositeInto(ox);
+    const d=ox.getImageData(0,0,W,H).data, si=(sy*W+sx)*4, r0=d[si], g0_=d[si+1], b0=d[si+2], TOL=40;
+    const mask=new Uint8Array(W*H), stack=[sx,sy];
+    const ok=i=>Math.abs(d[i]-r0)+Math.abs(d[i+1]-g0_)+Math.abs(d[i+2]-b0)<=TOL;
+    while(stack.length){ const y=stack.pop(), x=stack.pop(); let xl=x; while(xl>=0&&!mask[y*W+xl]&&ok((y*W+xl)*4))xl--; xl++;
+      let up=false, dn=false;
+      for(let xx=xl; xx<W&&!mask[y*W+xx]&&ok((y*W+xx)*4); xx++){ mask[y*W+xx]=1;
+        if(y>0){ const a=!mask[(y-1)*W+xx]&&ok(((y-1)*W+xx)*4); if(a&&!up)stack.push(xx,y-1); up=a; }
+        if(y<H-1){ const b=!mask[(y+1)*W+xx]&&ok(((y+1)*W+xx)*4); if(b&&!dn)stack.push(xx,y+1); dn=b; } } }
+    const m2=new Uint8Array(mask);
+    for(let y=0;y<H;y++)for(let x=0;x<W;x++){ if(mask[y*W+x]){ if(x>0)m2[y*W+x-1]=1; if(x<W-1)m2[y*W+x+1]=1; if(y>0)m2[(y-1)*W+x]=1; if(y<H-1)m2[(y+1)*W+x]=1; } }
+    const rgb=hexToRgb($('color').value), img=new ImageData(W,H), od=img.data;
+    for(let i=0;i<W*H;i++){ if(m2[i]){ od[i*4]=rgb[0]; od[i*4+1]=rgb[1]; od[i*4+2]=rgb[2]; od[i*4+3]=255; } }
+    const t=document.createElement('canvas'); t.width=W; t.height=H; t.getContext('2d').putImageData(img,0,0);
+    snap(); active.ctx.globalCompositeOperation=active.alphaLock?'source-atop':'source-over'; active.ctx.drawImage(t,0,0); active.ctx.globalCompositeOperation='source-over';
+    refreshAllClips(); scheduleSave(); }
   function hexToRgb(hex){ const n=parseInt(hex.slice(1),16); return [n>>16&255,n>>8&255,n&255]; }
   function rgbToHex(r,g,b){ return '#'+[r,g,b].map(v=>Math.max(0,Math.min(255,Math.round(v))).toString(16).padStart(2,'0')).join(''); }
   function rgb2hsv(r,g,b){ r/=255;g/=255;b/=255; const mx=Math.max(r,g,b),mn=Math.min(r,g,b),d=mx-mn;
