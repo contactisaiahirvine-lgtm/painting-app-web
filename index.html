@@ -337,6 +337,12 @@
       const R0=base*2*(0.5+pm), dist=Math.hypot(x1-x0,y1-y0), step=Math.max(1,R0*0.07), n=Math.max(1,Math.ceil(dist/step));
       for(let i=1;i<=n;i++){ const t=i/n; mist(c,x0+(x1-x0)*t,y0+(y1-y0)*t,base*2*(0.5+p0+(p1-p0)*t),col,0.035); }
       c.globalCompositeOperation='source-over'; return; }
+    if(brush==='ink'||brush==='brush'){
+      const rad=q=>brush==='ink'?base*(0.15+q*2.0)/2:base*(0.4+q*1.2)/2;
+      const dist=Math.hypot(x1-x0,y1-y0), step=Math.max(0.5,Math.min(rad(p0),rad(p1))*0.18), n=Math.max(1,Math.ceil(dist/step));
+      c.fillStyle=col; c.globalAlpha=1; c.globalCompositeOperation=(active.alphaLock&&!buffered)?'source-atop':'source-over';
+      for(let i=1;i<=n;i++){ const t=i/n; c.beginPath(); c.arc(x0+(x1-x0)*t,y0+(y1-y0)*t,Math.max(0.4,rad(p0+(p1-p0)*t)),0,7); c.fill(); }
+      c.globalCompositeOperation='source-over'; return; }
     if(brush==='ink'){ c.strokeStyle=col; c.lineWidth=base*(0.15+pm*2.0); }
     else if(brush==='marker'){ c.strokeStyle=col; c.lineWidth=base*1.6; }
     else if(brush==='pencil'){ c.strokeStyle=col; pencilD+=Math.hypot(x1-x0,y1-y0); const ramp=Math.min(1,0.35+pencilD/(14*dpr)); c.lineWidth=Math.max(0.8*dpr,base*0.22*(0.6+pm*0.8)*ramp); }
