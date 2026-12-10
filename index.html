@@ -500,6 +500,7 @@
   let newArmed=false;
   $('new').onclick=function(){ if(!newArmed){ newArmed=true; this.textContent='Tap again for new'; setTimeout(()=>{newArmed=false;this.textContent='New';},2500); return; }
     newArmed=false; this.textContent='New';
+    setSel(null);
     layers.forEach(l=>{ l.canvas.remove(); if(l.proxy)l.proxy.remove(); }); layers=[]; counter=0; undo=[];redo=[];
     layers.push(makeLayer('Background')); active=layers[0];
     relayer(); renderList(); saveNow(); };
