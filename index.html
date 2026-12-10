@@ -54,7 +54,7 @@
   #smenu button.on{background:#4f7cff}
   #smenu .row{display:flex;gap:6px}
   #smenu .row button{flex:1}
-  #selov{pointer-events:none}
+  #selov,#gov{pointer-events:none}
   #tfbar,#adj{position:fixed;top:64px;left:50%;transform:translateX(-50%);display:flex;gap:8px;align-items:center;background:#1d1d21ee;color:#eee;border-radius:14px;padding:10px;z-index:4;font-size:13px}
   #adj{flex-direction:column;align-items:stretch;left:12px;transform:none;width:230px}
   #adj label{display:flex;justify-content:space-between;align-items:center;gap:8px}
@@ -107,6 +107,8 @@
   <button id="new">New canvas</button>
   <button id="fit">Fit view</button>
   <button id="adjBtn">Adjust colors</button>
+  <button id="gridBtn">Grid: off</button>
+  <button id="symBtn">Symmetry: off</button>
   <button id="save">Save PNG</button>
 </div>
 <div id="tfbar" class="hide"><span>Transform: drag to move, corners scale, top dot rotates</span><button id="tfFlip">Flip</button><button id="tfOk" class="on">Apply</button><button id="tfNo">Cancel</button></div>
@@ -145,6 +147,7 @@
   const buf=document.createElement('canvas'), bctx=buf.getContext('2d');
   const prev=buf;
   prev.style.display='none';
+  const gov=document.createElement('canvas'); gov.id='gov'; const gox=gov.getContext('2d');
   const selov=document.createElement('canvas'); selov.id='selov'; const sox=selov.getContext('2d');
   let buffered=false, spath=null;
 
@@ -179,7 +182,7 @@
         l.canvas.style.display=l.visible?'block':'none'; l.canvas.style.opacity=l.opacity; l.canvas.style.mixBlendMode=bm; viewEl.appendChild(l.canvas);
       }
     });
-    viewEl.appendChild(prev); viewEl.appendChild(selov);
+    viewEl.appendChild(prev); viewEl.appendChild(gov); viewEl.appendChild(selov);
   }
   function fit(){
     wrap.style.setProperty('--bar',bar.offsetHeight+'px');
@@ -191,7 +194,7 @@
     if(first){ layers.push(makeLayer('Background')); active=layers[0]; }
     else layers.forEach(l=>{ const s=document.createElement('canvas'); s.width=l.canvas.width; s.height=l.canvas.height; s.getContext('2d').drawImage(l.canvas,0,0);
       l.canvas.width=W; l.canvas.height=H; l.ctx.lineCap='round'; l.ctx.lineJoin='round'; l.ctx.drawImage(s,0,0,W,H); });
-    buf.width=W; buf.height=H; selov.width=W; selov.height=H; drawAnts();
+    buf.width=W; buf.height=H; selov.width=W; selov.height=H; gov.width=W; gov.height=H; drawGuides(); drawAnts();
     undo=[];redo=[];
     relayer(); renderList();
   }
@@ -331,7 +334,7 @@
     active.ctx.drawImage(spc, x-sR, y-sR);
     active.ctx.globalAlpha=1; active.ctx.globalCompositeOperation='source-over';
   }
-  function stamp(x,y,p){
+  function stamp0(x,y,p){
     const c=drawTarget(), base=+$('size').value*dpr, col=$('color').value;
     if(tool==='eraser'){ c.globalCompositeOperation='destination-out'; c.globalAlpha=1; c.fillStyle='#000';
       c.beginPath(); c.arc(x,y,base*0.75,0,7); c.fill(); c.globalCompositeOperation='source-over'; return; }
@@ -355,7 +358,7 @@
     for(let i=0;i<n;i++){ const a=Math.random()*Math.PI*2, rr=Math.sqrt(Math.random())*R;
       c.beginPath(); c.arc(x+Math.cos(a)*rr, y+Math.sin(a)*rr, 1.3*dpr, 0, 7); c.fill(); }
   }
-  function drawSeg(x0,y0,p0,x1,y1,p1){
+  function drawSeg0(x0,y0,p0,x1,y1,p1){
     const c=drawTarget(), base=+$('size').value*dpr, col=$('color').value, pm=(p0+p1)/2;
     if(tool==='eraser'){ c.globalCompositeOperation='destination-out'; c.globalAlpha=1; c.strokeStyle='#000'; c.lineWidth=base*1.5; segLine(c,x0,y0,x1,y1); c.globalCompositeOperation='source-over'; return; }
     if(tool==='smudge'){ const dist=Math.hypot(x1-x0,y1-y0), step=Math.max(2,sR*0.5), n=Math.max(1,Math.round(dist/step));
@@ -536,6 +539,21 @@
     if(shape.length===2){ const n=Math.max(2,Math.ceil(chord/(6*dpr))); for(let i=0;i<n;i++){ const t0=i/n,t1=(i+1)/n; drawSeg(shape[0][0]+(shape[1][0]-shape[0][0])*t0,shape[0][1]+(shape[1][1]-shape[0][1])*t0,p,shape[0][0]+(shape[1][0]-shape[0][0])*t1,shape[0][1]+(shape[1][1]-shape[0][1])*t1,p); } }
     else for(let i=1;i<shape.length;i++)drawSeg(shape[i-1][0],shape[i-1][1],p,shape[i][0],shape[i][1],p);
     refreshAllClips(); }
+
+  // --- guides: grid and symmetry ---
+  let gridOn=false, symMode=0; try{ gridOn=localStorage.getItem('paint-grid')==='1'; symMode=+localStorage.getItem('paint-sym')||0; }catch(e){}
+  const symNames=['off','mirror','quad'];
+  function stamp(x,y,p){ stamp0(x,y,p); if(symMode>=1)stamp0(W-x,y,p); if(symMode===2){ stamp0(x,H-y,p); stamp0(W-x,H-y,p); } }
+  function drawSeg(x0,y0,p0,x1,y1,p1){ drawSeg0(x0,y0,p0,x1,y1,p1);
+    if(symMode>=1)drawSeg0(W-x0,y0,p0,W-x1,y1,p1);
+    if(symMode===2){ drawSeg0(x0,H-y0,p0,x1,H-y1,p1); drawSeg0(W-x0,H-y0,p0,W-x1,H-y1,p1); } }
+  function drawGuides(){ gox.clearRect(0,0,gov.width,gov.height); const w=gov.width,h=gov.height;
+    if(gridOn){ gox.strokeStyle='rgba(60,60,80,0.28)'; gox.lineWidth=1; gox.beginPath(); const st=64*dpr;
+      for(let x=st;x<w;x+=st){ gox.moveTo(Math.round(x)+0.5,0); gox.lineTo(Math.round(x)+0.5,h); } for(let y=st;y<h;y+=st){ gox.moveTo(0,Math.round(y)+0.5); gox.lineTo(w,Math.round(y)+0.5); } gox.stroke(); }
+    if(symMode){ gox.strokeStyle='rgba(255,60,120,0.6)'; gox.lineWidth=1.5*dpr; gox.setLineDash([8*dpr,6*dpr]); gox.beginPath(); gox.moveTo(w/2,0); gox.lineTo(w/2,h); if(symMode===2){ gox.moveTo(0,h/2); gox.lineTo(w,h/2); } gox.stroke(); gox.setLineDash([]); } }
+  $('gridBtn').onclick=()=>{ gridOn=!gridOn; try{ localStorage.setItem('paint-grid',gridOn?'1':'0'); }catch(e){} $('gridBtn').textContent='Grid: '+(gridOn?'on':'off'); drawGuides(); };
+  $('symBtn').onclick=()=>{ symMode=(symMode+1)%3; try{ localStorage.setItem('paint-sym',symMode); }catch(e){} $('symBtn').textContent='Symmetry: '+symNames[symMode]; drawGuides(); };
+  $('gridBtn').textContent='Grid: '+(gridOn?'on':'off'); $('symBtn').textContent='Symmetry: '+symNames[symMode];
   let sm=null, pencilD=0;
   function smoothPt(p){ const k=1-(+$('smooth').value/100)*0.92;
     if(!sm){ sm={...p}; return sm; }
