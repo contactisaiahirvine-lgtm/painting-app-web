@@ -115,6 +115,7 @@
   <label>Contrast <input type="range" id="aC" min="-100" max="100" value="0"></label>
   <label>Saturation <input type="range" id="aS" min="-100" max="100" value="0"></label>
   <label>Hue <input type="range" id="aH" min="-180" max="180" value="0"></label>
+  <label>Blur <input type="range" id="aBl" min="0" max="40" value="0"></label>
   <div class="row"><button id="aInv">Invert</button><button id="aRes">Reset</button></div>
   <div class="row"><button id="aOk" class="on">Apply</button><button id="aNo">Cancel</button></div>
 </div>
@@ -476,12 +477,27 @@
 
   // --- color adjustments ---
   let adj=null;
+
+  function boxBlur(src,w,h,r){ // premultiplied RGBA Float32 in/out, one box pass horizontal+vertical
+    const out=new Float32Array(src.length), tmp=new Float32Array(src.length), n=2*r+1;
+    for(let y=0;y<h;y++){ const row=y*w*4; for(let c=0;c<4;c++){ let acc=0; for(let x=-r;x<=r;x++)acc+=src[row+Math.min(w-1,Math.max(0,x))*4+c];
+      for(let x=0;x<w;x++){ tmp[row+x*4+c]=acc/n; acc+=src[row+Math.min(w-1,x+r+1)*4+c]-src[row+Math.max(0,x-r)*4+c]; } } }
+    for(let x=0;x<w;x++){ for(let c=0;c<4;c++){ let acc=0; for(let y=-r;y<=r;y++)acc+=tmp[Math.min(h-1,Math.max(0,y))*w*4+x*4+c];
+      for(let y=0;y<h;y++){ out[y*w*4+x*4+c]=acc/n; acc+=tmp[Math.min(h-1,y+r+1)*w*4+x*4+c]-tmp[Math.max(0,y-r)*w*4+x*4+c]; } } }
+    return out; }
+  function blurData(img,r){ if(r<1)return img; const w=img.width,h=img.height,d=img.data; let f=new Float32Array(d.length);
+    for(let i=0;i<d.length;i+=4){ const a=d[i+3]/255; f[i]=d[i]*a; f[i+1]=d[i+1]*a; f[i+2]=d[i+2]*a; f[i+3]=d[i+3]; }
+    const rr=Math.max(1,Math.round(r*dpr/2)); for(let k=0;k<3;k++)f=boxBlur(f,w,h,rr);
+    const o=new ImageData(w,h), od=o.data;
+    for(let i=0;i<d.length;i+=4){ const a=f[i+3]; if(a>0.5){ const k=255/a; od[i]=Math.min(255,f[i]*k); od[i+1]=Math.min(255,f[i+1]*k); od[i+2]=Math.min(255,f[i+2]*k); od[i+3]=Math.min(255,a); } }
+    return o; }
   function adjRun(){ const B=+$('aB').value*2.55, Cc=+$('aC').value*2.55, S=1+(+$('aS').value)/100, HU=(+$('aH').value)*Math.PI/180, inv=adj.inv;
     const f=(259*(Cc+255))/(255*(259-Cc)), cs=Math.cos(HU), sn=Math.sin(HU);
     const m=[0.213+cs*0.787-sn*0.213, 0.715-cs*0.715-sn*0.715, 0.072-cs*0.072+sn*0.928,
              0.213-cs*0.213+sn*0.143, 0.715+cs*0.285+sn*0.140, 0.072-cs*0.072-sn*0.283,
              0.213-cs*0.213-sn*0.787, 0.715-cs*0.715+sn*0.715, 0.072+cs*0.928+sn*0.072];
-    const src=adj.base.data, out=new ImageData(W,H), d=out.data;
+    const bl=+$('aBl').value; if(bl!==adj.blr){ adj.blr=bl; adj.blurred=blurData(adj.base,bl); }
+    const src=adj.blurred.data, out=new ImageData(W,H), d=out.data;
     for(let i=0;i<src.length;i+=4){ const a=src[i+3]; if(!a){ continue; }
       let r=src[i], g=src[i+1], b=src[i+2];
       if(HU){ const r2=m[0]*r+m[1]*g+m[2]*b, g2=m[3]*r+m[4]*g+m[5]*b, b2=m[6]*r+m[7]*g+m[8]*b; r=r2;g=g2;b=b2; }
@@ -493,16 +509,33 @@
     const x=active.ctx; x.globalCompositeOperation='source-over'; x.putImageData(adj.base,0,0);
     x.save(); if(selPath)x.clip(selPath); x.clearRect(0,0,W,H); x.drawImage(t,0,0); x.restore(); refreshAllClips(); }
   let adjT=null; function adjSoon(){ clearTimeout(adjT); adjT=setTimeout(adjRun,30); }
-  function adjOpen(){ if(adj||tf||!active.visible)return; snap(); adj={base:active.ctx.getImageData(0,0,W,H),inv:false,layer:active};
-    ['aB','aC','aS','aH'].forEach(i=>$(i).value=0); ['bmenu','amenu','cmenu','smenu'].forEach(i=>$(i).classList.add('hide')); $('adj').classList.remove('hide'); }
+  function adjOpen(){ if(adj||tf||!active.visible)return; snap(); adj={base:active.ctx.getImageData(0,0,W,H),inv:false,layer:active,blr:0,blurred:null}; adj.blurred=adj.base;
+    ['aB','aC','aS','aH','aBl'].forEach(i=>$(i).value=0); ['bmenu','amenu','cmenu','smenu'].forEach(i=>$(i).classList.add('hide')); $('adj').classList.remove('hide'); }
   function adjClose(ok){ if(!adj)return; clearTimeout(adjT); const a=adj;
     if(ok){ adjRun(); scheduleSave(); } else { a.layer.ctx.putImageData(a.base,0,0); const u=undo.pop(); refreshAllClips(); }
     adj=null; $('adj').classList.add('hide'); }
-  ['aB','aC','aS','aH'].forEach(i=>$(i).oninput=()=>{ if(adj)adjSoon(); });
+  ['aB','aC','aS','aH','aBl'].forEach(i=>$(i).oninput=()=>{ if(adj)adjSoon(); });
   $('aInv').onclick=()=>{ if(adj){ adj.inv=!adj.inv; $('aInv').classList.toggle('on',adj.inv); adjRun(); } };
-  $('aRes').onclick=()=>{ if(!adj)return; ['aB','aC','aS','aH'].forEach(i=>$(i).value=0); adj.inv=false; $('aInv').classList.remove('on'); adjRun(); };
+  $('aRes').onclick=()=>{ if(!adj)return; ['aB','aC','aS','aH','aBl'].forEach(i=>$(i).value=0); adj.inv=false; $('aInv').classList.remove('on'); adjRun(); };
   $('aOk').onclick=()=>adjClose(true); $('aNo').onclick=()=>adjClose(false);
   $('adjBtn').onclick=()=>{ $('amenu').classList.add('hide'); adjOpen(); };
+
+  // --- quick shapes: hold at the end of a stroke to snap to a line or ellipse ---
+  let strokePts=[], holdT=null, snapped=false;
+  function snapShape(){ if(!drawing||snapped||strokePts.length<8||tool!=='brush')return;
+    const P=strokePts, a=P[0], b=P[P.length-1]; let x0=1e9,y0=1e9,x1=-1e9,y1=-1e9; P.forEach(q=>{x0=Math.min(x0,q.x);y0=Math.min(y0,q.y);x1=Math.max(x1,q.x);y1=Math.max(y1,q.y);});
+    const ext=Math.hypot(x1-x0,y1-y0); if(ext<20*dpr)return;
+    const chord=Math.hypot(b.x-a.x,b.y-a.y); let shape=null;
+    if(chord<0.3*ext){ const cx=(x0+x1)/2, cy=(y0+y1)/2; let rx=(x1-x0)/2, ry=(y1-y0)/2; if(Math.max(rx,ry)/Math.max(1,Math.min(rx,ry))<1.25){ rx=ry=(rx+ry)/2; }
+      shape=[]; for(let i=0;i<=72;i++){ const t=i/72*Math.PI*2; shape.push([cx+Math.cos(t)*rx,cy+Math.sin(t)*ry]); } }
+    else { let dev=0; const dx=b.x-a.x, dy=b.y-a.y; P.forEach(q=>{ dev=Math.max(dev,Math.abs((q.x-a.x)*dy-(q.y-a.y)*dx)/Math.max(1,chord)); });
+      if(dev<0.12*chord){ shape=[[a.x,a.y],[b.x,b.y]]; } }
+    if(!shape)return; snapped=true;
+    if(buffered){ bctx.clearRect(0,0,W,H); } else { const u=undo[undo.length-1]; if(u&&u.layer===active)active.ctx.putImageData(u.data,0,0); }
+    pencilD=0; const p=a.p||0.5;
+    if(shape.length===2){ const n=Math.max(2,Math.ceil(chord/(6*dpr))); for(let i=0;i<n;i++){ const t0=i/n,t1=(i+1)/n; drawSeg(shape[0][0]+(shape[1][0]-shape[0][0])*t0,shape[0][1]+(shape[1][1]-shape[0][1])*t0,p,shape[0][0]+(shape[1][0]-shape[0][0])*t1,shape[0][1]+(shape[1][1]-shape[0][1])*t1,p); } }
+    else for(let i=1;i<shape.length;i++)drawSeg(shape[i-1][0],shape[i-1][1],p,shape[i][0],shape[i][1],p);
+    refreshAllClips(); }
   let sm=null, pencilD=0;
   function smoothPt(p){ const k=1-(+$('smooth').value/100)*0.92;
     if(!sm){ sm={...p}; return sm; }
@@ -521,7 +554,7 @@
     }
     if(ptrs.size!==1||!active.visible)return;
     try{ stage.setPointerCapture(e.pointerId); }catch(err){}
-    snap(); beginClip(); drawing=true; strokeMoved=false; drawId=e.pointerId; sm=null; last=smoothPt(pos(e));
+    snap(); beginClip(); drawing=true; strokeMoved=false; snapped=false; strokePts=[]; clearTimeout(holdT); drawId=e.pointerId; sm=null; last=smoothPt(pos(e));
     buffered = tool==='brush' && (brush==='marker'||brush==='pencil'||brush==='watercolor'); pencilD=0;
     if(buffered){ bctx.clearRect(0,0,W,H); bctx.lineCap='round'; bctx.lineJoin='round'; bctx.globalCompositeOperation='source-over'; prev.style.display='block'; }
     if(buffered)refreshPrev();
@@ -545,11 +578,12 @@
     if(selDrag&&e.pointerId===selDrag.id){ selMove(e); return; }
     if(!drawing||e.pointerId!==drawId)return; strokeMoved=true;
     const evs=e.getCoalescedEvents?e.getCoalescedEvents():[e];
-    for(const ev of (evs.length?evs:[e])){ const p=smoothPt(pos(ev)); drawSeg(last.x,last.y,last.p,p.x,p.y,p.p); last={...p}; }
+    for(const ev of (evs.length?evs:[e])){ if(snapped)break; const p=smoothPt(pos(ev)); drawSeg(last.x,last.y,last.p,p.x,p.y,p.p); last={...p}; strokePts.push(last); }
+    clearTimeout(holdT); if(!snapped)holdT=setTimeout(snapShape,650);
     if(buffered)refreshPrev(); refreshAllClips(); });
   const end=e=>{ if(e){ if(selDrag&&e.pointerId===selDrag.id&&e.type==='pointerup')selEnd(); else if(selDrag&&e.pointerId===selDrag.id)cancelSel(); if(pendingFill&&e.pointerId===pendingFill.id&&e.type==='pointerup'){ const f=pendingFill; pendingFill=null; doFill(f.x,f.y); } else if(pendingFill&&e.pointerId===pendingFill.id)pendingFill=null;
     ptrs.delete(e.pointerId); if(ptrs.size<2)g0=null;
-    if(e.pointerId===drawId){ drawId=null; if(drawing){ if(buffered&&!strokeMoved&&brush==='pencil'&&tool==='brush'){ const s0=last; bctx.fillStyle=$('color').value; bctx.beginPath(); bctx.arc(s0.x,s0.y,Math.max(0.8*dpr,+$('size').value*dpr*0.12),0,7); bctx.fill(); } if(buffered)commitBuf(); endClip(); drawing=false; refreshAllClips(); scheduleSave(); } } } };
+    if(e.pointerId===drawId){ clearTimeout(holdT); drawId=null; if(drawing){ if(buffered&&!strokeMoved&&brush==='pencil'&&tool==='brush'){ const s0=last; bctx.fillStyle=$('color').value; bctx.beginPath(); bctx.arc(s0.x,s0.y,Math.max(0.8*dpr,+$('size').value*dpr*0.12),0,7); bctx.fill(); } if(buffered)commitBuf(); endClip(); drawing=false; refreshAllClips(); scheduleSave(); } } } };
   stage.addEventListener('pointerup',end); stage.addEventListener('pointercancel',end);
   $('fit').onclick=()=>{ view={x:0,y:0,s:1,a:0}; applyView(); };
   function placeMenu(m,btn,right){ m.classList.remove('hide'); m.style.bottom='auto'; m.style.right='auto';
