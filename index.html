@@ -55,6 +55,12 @@
   #smenu .row{display:flex;gap:6px}
   #smenu .row button{flex:1}
   #selov{pointer-events:none}
+  #tfbar,#adj{position:fixed;top:64px;left:50%;transform:translateX(-50%);display:flex;gap:8px;align-items:center;background:#1d1d21ee;color:#eee;border-radius:14px;padding:10px;z-index:4;font-size:13px}
+  #adj{flex-direction:column;align-items:stretch;left:12px;transform:none;width:230px}
+  #adj label{display:flex;justify-content:space-between;align-items:center;gap:8px}
+  #adj input[type=range]{width:130px}
+  #adj .row{display:flex;gap:6px}#adj .row button{flex:1;font-size:14px;padding:7px}
+  #tfbar.hide,#adj.hide{display:none}
   #cmenu{position:fixed;top:64px;left:12px;display:flex;flex-direction:column;gap:8px;background:#1d1d21ee;border-radius:14px;padding:12px;z-index:4;color:#eee;font-size:13px}
   #cmenu.hide{display:none}
   #cmenu canvas{border-radius:8px;touch-action:none;display:block}
@@ -100,11 +106,22 @@
 <div id="amenu" class="hide">
   <button id="new">New canvas</button>
   <button id="fit">Fit view</button>
+  <button id="adjBtn">Adjust colors</button>
   <button id="save">Save PNG</button>
+</div>
+<div id="tfbar" class="hide"><span>Transform: drag to move, corners scale, top dot rotates</span><button id="tfFlip">Flip</button><button id="tfOk" class="on">Apply</button><button id="tfNo">Cancel</button></div>
+<div id="adj" class="hide">
+  <label>Brightness <input type="range" id="aB" min="-100" max="100" value="0"></label>
+  <label>Contrast <input type="range" id="aC" min="-100" max="100" value="0"></label>
+  <label>Saturation <input type="range" id="aS" min="-100" max="100" value="0"></label>
+  <label>Hue <input type="range" id="aH" min="-180" max="180" value="0"></label>
+  <div class="row"><button id="aInv">Invert</button><button id="aRes">Reset</button></div>
+  <div class="row"><button id="aOk" class="on">Apply</button><button id="aNo">Cancel</button></div>
 </div>
 <div id="smenu" class="hide">
   <div class="row"><button id="sRect" class="on">Rectangle</button><button id="sLasso">Lasso</button></div>
   <div class="row"><button id="sAll">Select all</button><button id="sNone">Deselect</button></div>
+  <div class="row"><button id="sTf">Transform</button></div>
   <div class="row"><button id="sCut">Cut</button><button id="sCopy">Copy</button></div>
   <div class="row"><button id="sPaste">Paste</button><button id="sDel">Delete</button></div>
 </div>
@@ -378,6 +395,7 @@
     let pts=null, path=selPath;
     if(selDrag&&selDrag.kind==='make'){ pts=selDrag.pts; if(selMode==='rect'&&pts.length>1){ const a=pts[0], b=pts[pts.length-1]; pts=[a,[b[0],a[1]],b,[a[0],b[1]]]; } path=pts.length>1?mkPath(pts):null; }
     if(selDrag&&selDrag.kind==='move')path=mkPath(selPts,selDrag.dx,selDrag.dy);
+    if(tf){ tfDrawHandles(); return; }
     if(!path)return;
     sox.lineWidth=1.5*dpr; sox.setLineDash([6*dpr,6*dpr]);
     sox.strokeStyle='#000'; sox.lineDashOffset=-antOff*dpr; sox.stroke(path);
@@ -397,6 +415,7 @@
     const ox=Math.round(W/2-clipC.c.width/2), oy=Math.round(H/2-clipC.c.height/2); l.ctx.drawImage(clipC.c,ox,oy);
     undo=[];redo=[]; relayer(); renderList(); setSel(clipC.pts.map(q=>[q[0]+ox,q[1]+oy])); scheduleSave(); }
   function selStart(e){ const p=pos(e);
+    if(tf){ const h=tfHit(p), g=tfCorners(); selDrag={kind:'tf',id:e.pointerId,h:h,x:p.x,y:p.y,tx:tf.tx,ty:tf.ty,s:tf.s,a:tf.a,d0:Math.max(1,Math.hypot(p.x-g.C[0],p.y-g.C[1]))}; try{ stage.setPointerCapture(e.pointerId); }catch(err){} return; }
     if(selPts&&selPath&&sox.isPointInPath(selPath,p.x,p.y)&&active.visible){
       snap(); const f=liftSel(); const hole=document.createElement('canvas'); hole.width=W; hole.height=H; const hx=hole.getContext('2d');
       hx.drawImage(active.canvas,0,0); hx.globalCompositeOperation='destination-out'; hx.drawImage(maskCanvas(selPts),0,0);
@@ -404,20 +423,91 @@
     else selDrag={kind:'make',id:e.pointerId,pts:[[p.x,p.y]],moved:false};
     try{ stage.setPointerCapture(e.pointerId); }catch(err){} }
   function selMove(e){ const p=pos(e), d=selDrag;
+    if(d.kind==='tf'){ const C=[tf.cx+d.tx,tf.cy+d.ty];
+      if(d.h==='move'){ tf.tx=d.tx+p.x-d.x; tf.ty=d.ty+p.y-d.y; }
+      else if(d.h==='scale'){ tf.s=Math.max(0.05,Math.min(20,d.s*Math.hypot(p.x-C[0],p.y-C[1])/d.d0)); }
+      else { tf.a=Math.atan2(p.y-C[1],p.x-C[0])+Math.PI/2; }
+      tfRender(); return; }
     if(d.kind==='make'){ d.moved=true; if(selMode==='lasso'){ const l=d.pts[d.pts.length-1]; if(Math.hypot(p.x-l[0],p.y-l[1])>2*dpr)d.pts.push([p.x,p.y]); } else d.pts[1]=[p.x,p.y]; if(selMode==='rect')d.pts.length=2; }
     else { d.dx=p.x-d.x; d.dy=p.y-d.y; const x=active.ctx; x.globalCompositeOperation='source-over'; x.clearRect(0,0,W,H); x.drawImage(d.hole,0,0); x.drawImage(d.f,d.dx,d.dy); refreshAllClips(); }
     drawAnts(); }
-  function selEnd(){ const d=selDrag; selDrag=null; if(!d)return;
+  function selEnd(){ const d=selDrag; selDrag=null; if(!d)return; if(d.kind==='tf')return;
     if(d.kind==='make'){ if(!d.moved||d.pts.length<2){ setSel(null); return; }
       let pts=d.pts; if(selMode==='rect'){ const a=pts[0], b=pts[1]; if(Math.abs(a[0]-b[0])<3||Math.abs(a[1]-b[1])<3){ setSel(null); return; } pts=[a,[b[0],a[1]],b,[a[0],b[1]]]; }
       setSel(pts); }
     else { if(d.dx||d.dy){ setSel(selPts.map(q=>[q[0]+d.dx,q[1]+d.dy])); scheduleSave(); } else { const u=undo.pop(); if(u&&layers.indexOf(u.layer)>=0)u.layer.ctx.putImageData(u.data,0,0); refreshAllClips(); drawAnts(); } } }
-  function cancelSel(){ const d=selDrag; selDrag=null; if(d&&d.kind==='move'){ const u=undo.pop(); if(u&&layers.indexOf(u.layer)>=0)u.layer.ctx.putImageData(u.data,0,0); refreshAllClips(); } drawAnts(); }
+  function cancelSel(){ const d=selDrag; selDrag=null; if(d&&d.kind==='tf'){ tf.tx=d.tx; tf.ty=d.ty; tf.s=d.s; tf.a=d.a; tfRender(); return; } if(d&&d.kind==='move'){ const u=undo.pop(); if(u&&layers.indexOf(u.layer)>=0)u.layer.ctx.putImageData(u.data,0,0); refreshAllClips(); } drawAnts(); }
+
+  // --- transform ---
+  let tf=null;
+  function tfCorners(){ const hw=tf.w/2*tf.s, hh=tf.h/2*tf.s, c=Math.cos(tf.a), sn=Math.sin(tf.a), X=tf.cx+tf.tx, Y=tf.cy+tf.ty;
+    const r=(x,y)=>[X+x*c-y*sn, Y+x*sn+y*c];
+    return {C:[X,Y], k:[r(-hw,-hh),r(hw,-hh),r(hw,hh),r(-hw,hh)], rot:r(0,-hh-34*dpr)}; }
+  function tfRender(){ const x=active.ctx; x.globalCompositeOperation='source-over'; x.clearRect(0,0,W,H); x.drawImage(tf.hole,0,0);
+    x.save(); x.translate(tf.cx+tf.tx,tf.cy+tf.ty); x.rotate(tf.a); x.scale(tf.fx*tf.s,tf.s); x.imageSmoothingEnabled=true; x.imageSmoothingQuality='high'; x.drawImage(tf.f,-tf.cx,-tf.cy); x.restore();
+    refreshAllClips(); drawAnts(); }
+  function tfStartMode(){ if(tf||!active.visible)return; endClip();
+    const pts=selPts||[[0,0],[W,0],[W,H],[0,H]], b=selBounds(pts);
+    snap(); const m=maskCanvas(pts), f=document.createElement('canvas'); f.width=W; f.height=H; const fx=f.getContext('2d');
+    fx.drawImage(active.canvas,0,0); fx.globalCompositeOperation='destination-in'; fx.drawImage(m,0,0);
+    const hole=document.createElement('canvas'); hole.width=W; hole.height=H; const hx=hole.getContext('2d');
+    hx.drawImage(active.canvas,0,0); hx.globalCompositeOperation='destination-out'; hx.drawImage(m,0,0);
+    tf={f:f,hole:hole,cx:b.x+b.w/2,cy:b.y+b.h/2,w:b.w,h:b.h,tx:0,ty:0,s:1,a:0,fx:1,pts:pts,hadSel:!!selPts};
+    tool='select'; refreshToolUI(); $('tfbar').classList.remove('hide'); drawAnts(); }
+  function tfFinish(ok){ if(!tf)return; const t=tf; tf=null; $('tfbar').classList.add('hide');
+    if(ok){ const c=Math.cos(t.a), sn=Math.sin(t.a), X=t.cx+t.tx, Y=t.cy+t.ty;
+      const np=t.pts.map(q=>{ const x=(q[0]-t.cx)*t.s*t.fx, y=(q[1]-t.cy)*t.s; return [X+x*c-y*sn, Y+x*sn+y*c]; });
+      if(t.hadSel)setSel(np); scheduleSave(); }
+    else { const u=undo.pop(); if(u&&layers.indexOf(u.layer)>=0)u.layer.ctx.putImageData(u.data,0,0); refreshAllClips(); }
+    drawAnts(); }
+  function tfHit(p){ const g=tfCorners(), R=26*dpr;
+    if(Math.hypot(p.x-g.rot[0],p.y-g.rot[1])<R)return 'rot';
+    for(let i=0;i<4;i++)if(Math.hypot(p.x-g.k[i][0],p.y-g.k[i][1])<R)return 'scale';
+    const c=Math.cos(-tf.a), sn=Math.sin(-tf.a), dx=p.x-g.C[0], dy=p.y-g.C[1], lx=dx*c-dy*sn, ly=dx*sn+dy*c;
+    return (Math.abs(lx)<=tf.w/2*tf.s&&Math.abs(ly)<=tf.h/2*tf.s)?'move':'move'; }
+  function tfDrawHandles(){ const g=tfCorners(), P=mkPath(g.k);
+    sox.lineWidth=1.5*dpr; sox.setLineDash([]); sox.strokeStyle='#fff'; sox.stroke(P); sox.strokeStyle='#4f7cff'; sox.lineWidth=0.8*dpr; sox.stroke(P);
+    sox.beginPath(); sox.moveTo((g.k[0][0]+g.k[1][0])/2,(g.k[0][1]+g.k[1][1])/2); sox.lineTo(g.rot[0],g.rot[1]); sox.strokeStyle='#4f7cff'; sox.stroke();
+    const dot=(q)=>{ sox.beginPath(); sox.arc(q[0],q[1],8*dpr,0,7); sox.fillStyle='#fff'; sox.fill(); sox.strokeStyle='#4f7cff'; sox.lineWidth=2*dpr; sox.stroke(); };
+    g.k.forEach(dot); dot(g.rot); }
+  $('sTf').onclick=()=>{ $('smenu').classList.add('hide'); tfStartMode(); };
+  $('tfOk').onclick=()=>tfFinish(true); $('tfNo').onclick=()=>tfFinish(false);
+  $('tfFlip').onclick=()=>{ if(tf){ tf.fx*=-1; tfRender(); } };
+
+  // --- color adjustments ---
+  let adj=null;
+  function adjRun(){ const B=+$('aB').value*2.55, Cc=+$('aC').value*2.55, S=1+(+$('aS').value)/100, H=(+$('aH').value)*Math.PI/180, inv=adj.inv;
+    const f=(259*(Cc+255))/(255*(259-Cc)), cs=Math.cos(H), sn=Math.sin(H);
+    const m=[0.213+cs*0.787-sn*0.213, 0.715-cs*0.715-sn*0.715, 0.072-cs*0.072+sn*0.928,
+             0.213-cs*0.213+sn*0.143, 0.715+cs*0.285+sn*0.140, 0.072-cs*0.072-sn*0.283,
+             0.213-cs*0.213-sn*0.787, 0.715-cs*0.715+sn*0.715, 0.072+cs*0.928+sn*0.072];
+    const src=adj.base.data, out=new ImageData(W,H), d=out.data;
+    for(let i=0;i<src.length;i+=4){ const a=src[i+3]; if(!a){ continue; }
+      let r=src[i], g=src[i+1], b=src[i+2];
+      if(H){ const r2=m[0]*r+m[1]*g+m[2]*b, g2=m[3]*r+m[4]*g+m[5]*b, b2=m[6]*r+m[7]*g+m[8]*b; r=r2;g=g2;b=b2; }
+      if(S!==1){ const l=0.299*r+0.587*g+0.114*b; r=l+(r-l)*S; g=l+(g-l)*S; b=l+(b-l)*S; }
+      r=f*(r+B-128)+128; g=f*(g+B-128)+128; b=f*(b+B-128)+128;
+      if(inv){ r=255-r; g=255-g; b=255-b; }
+      d[i]=r<0?0:r>255?255:r; d[i+1]=g<0?0:g>255?255:g; d[i+2]=b<0?0:b>255?255:b; d[i+3]=a; }
+    const t=document.createElement('canvas'); t.width=W; t.height=H; t.getContext('2d').putImageData(out,0,0);
+    const x=active.ctx; x.globalCompositeOperation='source-over'; x.putImageData(adj.base,0,0);
+    x.save(); if(selPath)x.clip(selPath); x.clearRect(0,0,W,H); x.drawImage(t,0,0); x.restore(); refreshAllClips(); }
+  let adjT=null; function adjSoon(){ clearTimeout(adjT); adjT=setTimeout(adjRun,30); }
+  function adjOpen(){ if(adj||tf||!active.visible)return; snap(); adj={base:active.ctx.getImageData(0,0,W,H),inv:false,layer:active};
+    ['aB','aC','aS','aH'].forEach(i=>$(i).value=0); ['bmenu','amenu','cmenu','smenu'].forEach(i=>$(i).classList.add('hide')); $('adj').classList.remove('hide'); }
+  function adjClose(ok){ if(!adj)return; clearTimeout(adjT); const a=adj;
+    if(ok){ adjRun(); scheduleSave(); } else { a.layer.ctx.putImageData(a.base,0,0); const u=undo.pop(); refreshAllClips(); }
+    adj=null; $('adj').classList.add('hide'); }
+  ['aB','aC','aS','aH'].forEach(i=>$(i).oninput=()=>{ if(adj)adjSoon(); });
+  $('aInv').onclick=()=>{ if(adj){ adj.inv=!adj.inv; $('aInv').classList.toggle('on',adj.inv); adjRun(); } };
+  $('aRes').onclick=()=>{ if(!adj)return; ['aB','aC','aS','aH'].forEach(i=>$(i).value=0); adj.inv=false; $('aInv').classList.remove('on'); adjRun(); };
+  $('aOk').onclick=()=>adjClose(true); $('aNo').onclick=()=>adjClose(false);
+  $('adjBtn').onclick=()=>{ $('amenu').classList.add('hide'); adjOpen(); };
   let sm=null, pencilD=0;
   function smoothPt(p){ const k=1-(+$('smooth').value/100)*0.92;
     if(!sm){ sm={...p}; return sm; }
     sm.x+=(p.x-sm.x)*k; sm.y+=(p.y-sm.y)*k; sm.p+=(p.p-sm.p)*k; return sm; }
-  stage.addEventListener('pointerdown',e=>{ e.preventDefault(); ptrs.set(e.pointerId,{x:e.clientX,y:e.clientY});
+  stage.addEventListener('pointerdown',e=>{ e.preventDefault(); if(adj)return; ptrs.set(e.pointerId,{x:e.clientX,y:e.clientY});
     if(picking){ ptrs.delete(e.pointerId); const pp=pos(e); sampleColor(pp.x,pp.y); picking=false; return; }
     if(tool==='fill'&&ptrs.size===1){ const pp=pos(e); pendingFill={id:e.pointerId,x:pp.x,y:pp.y}; return; }
     if(tool==='select'&&ptrs.size===1){ selStart(e); return; }
@@ -473,7 +563,7 @@
   Object.keys(brushNames).forEach(b=>{ const btn=document.createElement('button'); btn.textContent=brushNames[b];
     btn.onclick=()=>{ brush=b; tool='brush'; $('brush').textContent=brushNames[b]; refreshToolUI(); bmenu.classList.add('hide'); };
     bmenu.appendChild(btn); });
-  function refreshToolUI(){ if(tool!=='select')$('smenu').classList.add('hide'); $('brush').classList.toggle('on',tool==='brush'); $('eraser').classList.toggle('on',tool==='eraser'); $('smudge').classList.toggle('on',tool==='smudge'); $('fill').classList.toggle('on',tool==='fill'); $('select').classList.toggle('on',tool==='select');
+  function refreshToolUI(){ if(tf&&tool!=='select')tfFinish(true); if(tool!=='select')$('smenu').classList.add('hide'); $('brush').classList.toggle('on',tool==='brush'); $('eraser').classList.toggle('on',tool==='eraser'); $('smudge').classList.toggle('on',tool==='smudge'); $('fill').classList.toggle('on',tool==='fill'); $('select').classList.toggle('on',tool==='select');
     [...bmenu.children].forEach((ch,i)=>ch.classList.toggle('on', Object.keys(brushNames)[i]===brush && tool==='brush')); }
   $('brush').onclick=()=>{ if(tool!=='brush'){ tool='brush'; refreshToolUI(); } toggleMenu(bmenu,$('brush'),false); };
   $('select').onclick=()=>{ const was=tool==='select'; tool='select'; refreshToolUI(); if(was)toggleMenu($('smenu'),$('select'),false); else { ['bmenu','amenu','cmenu','smenu'].forEach(i=>$(i).classList.add('hide')); placeMenu($('smenu'),$('select'),false); } };
@@ -488,8 +578,8 @@
   $('eraser').onclick=()=>{ tool='eraser'; refreshToolUI(); bmenu.classList.add('hide'); };
   $('fill').onclick=()=>{ tool='fill'; refreshToolUI(); bmenu.classList.add('hide'); $('amenu').classList.add('hide'); };
   $('smudge').onclick=()=>{ tool='smudge'; refreshToolUI(); bmenu.classList.add('hide'); $('amenu').classList.add('hide'); };
-  $('undo').onclick=()=>{ const u=undo.pop(); if(!u||layers.indexOf(u.layer)<0)return; redo.push({layer:u.layer,data:u.layer.ctx.getImageData(0,0,W,H)}); u.layer.ctx.putImageData(u.data,0,0); refreshAllClips(); scheduleSave(); };
-  $('redo').onclick=()=>{ const u=redo.pop(); if(!u||layers.indexOf(u.layer)<0)return; undo.push({layer:u.layer,data:u.layer.ctx.getImageData(0,0,W,H)}); u.layer.ctx.putImageData(u.data,0,0); refreshAllClips(); scheduleSave(); };
+  $('undo').onclick=()=>{ if(tf||adj)return; const u=undo.pop(); if(!u||layers.indexOf(u.layer)<0)return; redo.push({layer:u.layer,data:u.layer.ctx.getImageData(0,0,W,H)}); u.layer.ctx.putImageData(u.data,0,0); refreshAllClips(); scheduleSave(); };
+  $('redo').onclick=()=>{ if(tf||adj)return; const u=redo.pop(); if(!u||layers.indexOf(u.layer)<0)return; undo.push({layer:u.layer,data:u.layer.ctx.getImageData(0,0,W,H)}); u.layer.ctx.putImageData(u.data,0,0); refreshAllClips(); scheduleSave(); };
   let armed=false, armT=null;
   $('clear').onclick=function(){ clearTimeout(armT); if(!armed){ armed=true; this.textContent='Tap again to clear'; armT=setTimeout(()=>{armed=false;$('clear').textContent='Clear';},2500); return; }
     armed=false; this.textContent='Clear';
