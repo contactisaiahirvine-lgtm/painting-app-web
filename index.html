@@ -476,15 +476,15 @@
 
   // --- color adjustments ---
   let adj=null;
-  function adjRun(){ const B=+$('aB').value*2.55, Cc=+$('aC').value*2.55, S=1+(+$('aS').value)/100, H=(+$('aH').value)*Math.PI/180, inv=adj.inv;
-    const f=(259*(Cc+255))/(255*(259-Cc)), cs=Math.cos(H), sn=Math.sin(H);
+  function adjRun(){ const B=+$('aB').value*2.55, Cc=+$('aC').value*2.55, S=1+(+$('aS').value)/100, HU=(+$('aH').value)*Math.PI/180, inv=adj.inv;
+    const f=(259*(Cc+255))/(255*(259-Cc)), cs=Math.cos(HU), sn=Math.sin(HU);
     const m=[0.213+cs*0.787-sn*0.213, 0.715-cs*0.715-sn*0.715, 0.072-cs*0.072+sn*0.928,
              0.213-cs*0.213+sn*0.143, 0.715+cs*0.285+sn*0.140, 0.072-cs*0.072-sn*0.283,
              0.213-cs*0.213-sn*0.787, 0.715-cs*0.715+sn*0.715, 0.072+cs*0.928+sn*0.072];
     const src=adj.base.data, out=new ImageData(W,H), d=out.data;
     for(let i=0;i<src.length;i+=4){ const a=src[i+3]; if(!a){ continue; }
       let r=src[i], g=src[i+1], b=src[i+2];
-      if(H){ const r2=m[0]*r+m[1]*g+m[2]*b, g2=m[3]*r+m[4]*g+m[5]*b, b2=m[6]*r+m[7]*g+m[8]*b; r=r2;g=g2;b=b2; }
+      if(HU){ const r2=m[0]*r+m[1]*g+m[2]*b, g2=m[3]*r+m[4]*g+m[5]*b, b2=m[6]*r+m[7]*g+m[8]*b; r=r2;g=g2;b=b2; }
       if(S!==1){ const l=0.299*r+0.587*g+0.114*b; r=l+(r-l)*S; g=l+(g-l)*S; b=l+(b-l)*S; }
       r=f*(r+B-128)+128; g=f*(g+B-128)+128; b=f*(b+B-128)+128;
       if(inv){ r=255-r; g=255-g; b=255-b; }
