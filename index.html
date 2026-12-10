@@ -55,6 +55,17 @@
   #smenu .row{display:flex;gap:6px}
   #smenu .row button{flex:1}
   #selov,#gov{pointer-events:none}
+  #gal{position:fixed;left:12px;right:12px;top:60px;bottom:12px;max-width:820px;margin:0 auto;background:#1d1d21f5;color:#eee;border-radius:16px;z-index:7;overflow-y:auto;padding:14px}
+  #gal.hide{display:none}
+  #gal .gh{display:flex;justify-content:space-between;align-items:center;font-size:18px;font-weight:600;margin-bottom:10px}
+  #gal .gs{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:14px;font-size:14px}
+  #galList{display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:12px}
+  .gc{background:#2c2c33;border-radius:12px;padding:8px;display:flex;flex-direction:column;gap:6px}
+  .gc.cur{outline:2px solid #4f7cff}
+  .gc img{width:100%;aspect-ratio:4/3;object-fit:contain;background:#fff;border-radius:8px}
+  .gc .nm2{font-size:14px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+  .gc .sz{font-size:12px;color:#aaa}
+  .gc .row2{display:flex;gap:6px}.gc .row2 button{flex:1;font-size:13px;padding:6px}
   #tfbar,#adj{position:fixed;top:64px;left:50%;transform:translateX(-50%);display:flex;gap:8px;align-items:center;background:#1d1d21ee;color:#eee;border-radius:14px;padding:10px;z-index:4;font-size:13px}
   #adj{flex-direction:column;align-items:stretch;left:12px;transform:none;width:230px}
   #adj label{display:flex;justify-content:space-between;align-items:center;gap:8px}
@@ -102,11 +113,15 @@
   </div>
 </div>
 <input type="file" id="photoIn" accept="image/*" style="display:none">
+<div id="gal" class="hide"><div class="gh"><span>Gallery</span><button id="galX">Close</button></div>
+  <div class="gs"><span>New painting:</span><button data-r="screen">Screen</button><button data-r="1:1">Square</button><button data-r="4:3">4:3</button><button data-r="3:4">3:4</button><button data-r="16:9">16:9</button><button data-r="9:16">9:16</button></div>
+  <div id="galList"></div></div>
 <div id="saved">Saved</div>
 <div id="bmenu" class="hide"></div>
 <div id="amenu" class="hide">
   <button id="new">New canvas</button>
   <button id="fit">Fit view</button>
+  <button id="galBtn">Gallery</button>
   <button id="photoBtn">Import photo</button>
   <button id="adjBtn">Adjust colors</button>
   <button id="gridBtn">Grid: off</button>
@@ -186,8 +201,14 @@
     });
     viewEl.appendChild(prev); viewEl.appendChild(gov); viewEl.appendChild(selov);
   }
+  let custom=null, pid=null, curName='Painting';
+  function fitView(){ if(custom){ const sw=stage.clientWidth, sh=stage.clientHeight, cw=W/dpr, ch=H/dpr, k=Math.min(sw/cw,sh/ch)*0.92;
+      view={x:(sw-cw*k)/2,y:(sh-ch*k)/2,s:k,a:0}; viewEl.style.width=cw+'px'; viewEl.style.height=ch+'px'; }
+    else { view={x:0,y:0,s:1,a:0}; viewEl.style.width='100%'; viewEl.style.height='100%'; } applyView(); }
+  function setCanvasSize(w,h){ W=w; H=h; buf.width=W; buf.height=H; selov.width=W; selov.height=H; gov.width=W; gov.height=H; fitView(); drawGuides(); }
   function fit(){
     wrap.style.setProperty('--bar',bar.offsetHeight+'px');
+    if(custom)return;
     const w=Math.round(stage.clientWidth*dpr), h=Math.round(stage.clientHeight*dpr);
     if(!w||!h||(w===W&&h===H))return;
     const first=!layers.length;
@@ -198,7 +219,7 @@
       l.canvas.width=W; l.canvas.height=H; l.ctx.lineCap='round'; l.ctx.lineJoin='round'; l.ctx.drawImage(s,0,0,W,H); });
     buf.width=W; buf.height=H; selov.width=W; selov.height=H; gov.width=W; gov.height=H; drawGuides(); drawAnts();
     undo=[];redo=[];
-    relayer(); renderList();
+    relayer(); renderList(); if(selPts)setSel(null);
   }
 
   // --- auto-save (IndexedDB on this device) ---
@@ -206,10 +227,15 @@
   function openDB(){ return new Promise(res=>{ try{ const r=indexedDB.open('paint-app',1);
     r.onupgradeneeded=()=>{ r.result.createObjectStore('kv'); };
     r.onsuccess=()=>{ db=r.result; res(db); }; r.onerror=()=>res(null); }catch(e){ res(null); } }); }
-  function putState(v){ return new Promise(res=>{ if(!db)return res(false); try{ const t=db.transaction('kv','readwrite');
-    t.objectStore('kv').put(v,'drawing'); t.oncomplete=()=>res(true); t.onerror=()=>res(false); }catch(e){ res(false); } }); }
-  function getState(){ return new Promise(res=>{ if(!db)return res(null); try{ const q=db.transaction('kv').objectStore('kv').get('drawing');
-    q.onsuccess=()=>res(q.result||null); q.onerror=()=>res(null); }catch(e){ res(null); } }); }
+  function kvTx(mode,fn){ return new Promise(res=>{ if(!db)return res(null); try{ const t=db.transaction('kv',mode); fn(t.objectStore('kv'),res,t); t.onerror=()=>res(null); t.onabort=()=>res(null); }catch(e){ res(null); } }); }
+  function kvPut(pairs){ return kvTx('readwrite',(st,res,t)=>{ pairs.forEach(p=>st.put(p[1],p[0])); t.oncomplete=()=>res(true); }); }
+  function kvGet(k){ return kvTx('readonly',(st,res)=>{ const q=st.get(k); q.onsuccess=()=>res(q.result||null); q.onerror=()=>res(null); }); }
+  function kvDel(keys){ return kvTx('readwrite',(st,res,t)=>{ keys.forEach(k=>st.delete(k)); t.oncomplete=()=>res(true); }); }
+  function kvMetas(){ return kvTx('readonly',(st,res)=>{ const out=[]; const q=st.openCursor(IDBKeyRange.bound('m:','m:\uffff')); q.onsuccess=()=>{ const c=q.result; if(c){ out.push(c.value); c.continue(); } else res(out); }; q.onerror=()=>res(out); }); }
+  function putState(v,meta){ return kvPut([['g:'+pid,v],['m:'+pid,meta],['cur',pid]]); }
+  async function getState(){ const cur=await kvGet('cur'); if(cur){ const s=await kvGet('g:'+cur); if(s){ s.pid=cur; return s; } }
+    const s=await kvGet('drawing'); if(s)s.pid=null; return s; }
+  function thumbURL(){ const k=200/W, t=document.createElement('canvas'); t.width=200; t.height=Math.max(1,Math.round(H*k)); const x=t.getContext('2d'); x.scale(k,k); compositeInto(x); try{ return t.toDataURL('image/jpeg',0.6); }catch(e){ return ''; } }
   function layerBlob(l){ return new Promise(res=>{ try{ l.canvas.toBlob(b=>res(b),'image/png'); }catch(e){ res(null); } }); }
   let saving=false, again=false;
   async function saveNow(){
@@ -219,16 +245,21 @@
     try{
       const ls=[];
       for(const l of layers) ls.push({name:l.name,visible:l.visible,opacity:l.opacity,blend:l.blend||'normal',alphaLock:!!l.alphaLock,clipped:!!l.clipped,blob:await layerBlob(l)});
-      await putState({v:2,w:W,h:H,counter:counter,active:layers.indexOf(active),layers:ls});
+      if(!pid)pid='p'+Date.now().toString(36);
+      const ts=Date.now();
+      await putState({v:2,w:W,h:H,custom:!!custom,name:curName,ts:ts,counter:counter,active:layers.indexOf(active),layers:ls},{id:pid,name:curName,ts:ts,w:W,h:H,thumb:thumbURL()});
       const el=$('saved'); el.style.opacity=1; clearTimeout(el._t); el._t=setTimeout(()=>{el.style.opacity=0;},1200);
     }catch(e){}
     saving=false;
     if(again){ again=false; saveNow(); }
   }
   function scheduleSave(){ clearTimeout(saveT); saveT=setTimeout(saveNow,400); }
-  async function loadSaved(){
-    const s=await getState();
+  async function loadSaved(given){
+    const s=given||await getState();
     if(!s||!s.layers||!s.layers.length)return;
+    pid=s.pid||null; curName=s.name||'Painting';
+    if(s.custom&&s.w&&s.h){ custom={w:s.w,h:s.h}; setCanvasSize(s.w,s.h); }
+    else { custom=null; setCanvasSize(Math.round(stage.clientWidth*dpr)||W,Math.round(stage.clientHeight*dpr)||H); }
     counter=s.counter||s.layers.length;
     const made=[];
     for(const sl of s.layers){
@@ -241,7 +272,7 @@
       if(sl.blob){ try{ const bmp=await createImageBitmap(sl.blob); L.ctx.drawImage(bmp,0,0,W,H); if(bmp.close)bmp.close(); }catch(e){} }
       made.push(L);
     }
-    layers.forEach(l=>l.canvas.remove());
+    layers.forEach(l=>{ l.canvas.remove(); if(l.proxy)l.proxy.remove(); });
     layers=made;
     active=layers[Math.min(Math.max(0,s.active||0),layers.length-1)];
     undo=[];redo=[];
@@ -565,6 +596,33 @@
     l.ctx.imageSmoothingQuality='high'; l.ctx.drawImage(bmp,(W-w)/2,(H-h)/2,w,h); if(bmp.close)bmp.close();
     const i=layers.indexOf(active); layers.splice(i+1,0,l); active=l; undo=[];redo=[]; relayer(); renderList(); scheduleSave();
     setSel(null); tool='select'; refreshToolUI(); tfStartMode(); };
+
+  // --- gallery and canvas sizes ---
+  const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+  async function flushSave(){ clearTimeout(saveT); while(saving)await sleep(30); await saveNow(); while(saving)await sleep(30); }
+  async function newPainting(ratio){ await flushSave();
+    pid=null; const d=new Date(); curName='Painting '+d.toLocaleDateString(undefined,{month:'short',day:'numeric'})+' '+d.toLocaleTimeString(undefined,{hour:'2-digit',minute:'2-digit'});
+    layers.forEach(l=>{ l.canvas.remove(); if(l.proxy)l.proxy.remove(); }); layers=[]; counter=0; undo=[];redo=[];
+    if(ratio&&ratio!=='screen'){ const pr=ratio.split(':').map(Number), L=Math.min(2600,Math.max(stage.clientWidth,stage.clientHeight)*dpr*1.2);
+      let w,h; if(pr[0]>=pr[1]){ w=L; h=L*pr[1]/pr[0]; } else { h=L; w=L*pr[0]/pr[1]; } custom={w:Math.round(w),h:Math.round(h)}; setCanvasSize(custom.w,custom.h); }
+    else { custom=null; setCanvasSize(Math.round(stage.clientWidth*dpr),Math.round(stage.clientHeight*dpr)); }
+    layers.push(makeLayer('Background')); active=layers[0]; relayer(); renderList(); setSel(null); await saveNow(); }
+  async function refreshGallery(){ const metas=(await kvMetas())||[]; metas.sort((a,b)=>b.ts-a.ts); const list=$('galList'); list.innerHTML='';
+    if(!metas.length){ list.textContent='Nothing saved yet.'; return; }
+    metas.forEach(m=>{ const c=document.createElement('div'); c.className='gc'+(m.id===pid?' cur':'');
+      const im=document.createElement('img'); im.src=m.thumb||''; im.alt=m.name; const nm=document.createElement('div'); nm.className='nm2'; nm.textContent=m.name+(m.id===pid?' (open)':'');
+      const sz=document.createElement('div'); sz.className='sz'; sz.textContent=m.w+' x '+m.h+' px';
+      const r=document.createElement('div'); r.className='row2'; const o=document.createElement('button'), rn=document.createElement('button'), d=document.createElement('button');
+      o.textContent='Open'; rn.textContent='Rename'; d.textContent='Delete';
+      o.onclick=async()=>{ if(m.id!==pid){ await flushSave(); const st=await kvGet('g:'+m.id); if(!st)return; st.pid=m.id; await loadSaved(st); await kvPut([['cur',m.id]]); } $('gal').classList.add('hide'); };
+      rn.onclick=async()=>{ const nn=prompt('Name this painting',m.name); if(!nn||!nn.trim())return; const n2=nn.trim().slice(0,40); m.name=n2; await kvPut([['m:'+m.id,m]]);
+        const st=await kvGet('g:'+m.id); if(st){ st.name=n2; await kvPut([['g:'+m.id,st]]); } if(m.id===pid)curName=n2; refreshGallery(); };
+      let arm=false; d.onclick=async()=>{ if(!arm){ arm=true; d.textContent='Sure?'; setTimeout(()=>{ arm=false; d.textContent='Delete'; },2500); return; }
+        await kvDel(['g:'+m.id,'m:'+m.id]); if(m.id===pid){ pid=null; const rest=((await kvMetas())||[]).sort((a,b)=>b.ts-a.ts)[0]; if(rest){ const st=await kvGet('g:'+rest.id); st.pid=rest.id; await loadSaved(st); await kvPut([['cur',rest.id]]); } else await newPainting(null); } refreshGallery(); };
+      r.appendChild(o); r.appendChild(rn); r.appendChild(d); c.appendChild(im); c.appendChild(nm); c.appendChild(sz); c.appendChild(r); list.appendChild(c); }); }
+  $('galBtn').onclick=async()=>{ $('amenu').classList.add('hide'); await flushSave(); $('gal').classList.remove('hide'); refreshGallery(); };
+  $('galX').onclick=()=>$('gal').classList.add('hide');
+  document.querySelectorAll('#gal .gs button').forEach(b=>b.onclick=async()=>{ await newPainting(b.dataset.r); $('gal').classList.add('hide'); });
   let sm=null, pencilD=0;
   function smoothPt(p){ const k=1-(+$('smooth').value/100)*0.92;
     if(!sm){ sm={...p}; return sm; }
@@ -594,7 +652,7 @@
       const ps=[...ptrs.values()], p1=ps[0], p2=ps[1], r=stage.getBoundingClientRect();
       const d=Math.hypot(p2.x-p1.x,p2.y-p1.y), ang=Math.atan2(p2.y-p1.y,p2.x-p1.x);
       const mid={x:(p1.x+p2.x)/2-r.left, y:(p1.y+p2.y)/2-r.top};
-      const ns=Math.min(8,Math.max(0.3,g0.view.s*(d/(g0.d||1))));
+      const ns=Math.min(8,Math.max(0.1,g0.view.s*(d/(g0.d||1))));
       view.a=g0.view.a+(ang-g0.ang); view.s=ns;
       const cmx=g0.mid.x-g0.view.x, cmy=g0.mid.y-g0.view.y;
       const ca=Math.cos(-g0.view.a), sa=Math.sin(-g0.view.a);
@@ -614,7 +672,7 @@
     ptrs.delete(e.pointerId); if(ptrs.size<2)g0=null;
     if(e.pointerId===drawId){ clearTimeout(holdT); drawId=null; if(drawing){ if(buffered&&!strokeMoved&&brush==='pencil'&&tool==='brush'){ const s0=last; bctx.fillStyle=$('color').value; bctx.beginPath(); bctx.arc(s0.x,s0.y,Math.max(0.8*dpr,+$('size').value*dpr*0.12),0,7); bctx.fill(); } if(buffered)commitBuf(); endClip(); drawing=false; refreshAllClips(); scheduleSave(); } } } };
   stage.addEventListener('pointerup',end); stage.addEventListener('pointercancel',end);
-  $('fit').onclick=()=>{ view={x:0,y:0,s:1,a:0}; applyView(); };
+  $('fit').onclick=()=>fitView();
   function placeMenu(m,btn,right){ m.classList.remove('hide'); m.style.bottom='auto'; m.style.right='auto';
     const r=btn.getBoundingClientRect(), w=m.offsetWidth; let l=right?r.right-w:r.left; l=Math.max(8,Math.min(window.innerWidth-w-8,l));
     m.style.left=l+'px'; m.style.top=(r.bottom+6)+'px'; }
@@ -654,9 +712,7 @@
   $('new').onclick=function(){ if(!newArmed){ newArmed=true; this.textContent='Tap again for new'; setTimeout(()=>{newArmed=false;this.textContent='New';},2500); return; }
     newArmed=false; this.textContent='New';
     setSel(null);
-    layers.forEach(l=>{ l.canvas.remove(); if(l.proxy)l.proxy.remove(); }); layers=[]; counter=0; undo=[];redo=[];
-    layers.push(makeLayer('Background')); active=layers[0];
-    relayer(); renderList(); saveNow(); };
+    newPainting(null); };
   $('save').onclick=()=>{ const o=document.createElement('canvas'); o.width=W;o.height=H; const x=o.getContext('2d'); x.fillStyle='#fff'; x.fillRect(0,0,W,H);
     for(let i=0;i<layers.length;i++){ const l=layers[i]; if(!l.visible)continue;
       x.globalAlpha=l.opacity; x.globalCompositeOperation=(l.blend&&l.blend!=='normal')?l.blend:'source-over';
