@@ -57,6 +57,12 @@
   #selov,#gov{pointer-events:none}
   #gal{position:fixed;left:12px;right:12px;top:60px;bottom:12px;max-width:820px;margin:0 auto;background:#1d1d21f5;color:#eee;border-radius:16px;z-index:7;overflow-y:auto;padding:14px}
   #gal.hide{display:none}
+  #tl{position:fixed;left:12px;right:12px;top:60px;bottom:12px;max-width:900px;margin:0 auto;background:#1d1d21f8;color:#eee;border-radius:16px;z-index:8;padding:14px;display:flex;flex-direction:column;gap:10px}
+  #tl.hide{display:none}
+  #tl .th{display:flex;justify-content:space-between;align-items:center;font-size:18px;font-weight:600}
+  #tlimg{flex:1;min-height:0;width:100%;object-fit:contain;background:#fff;border-radius:10px}
+  #tl .tc{display:flex;gap:10px;align-items:center}
+  #tl input[type=range]{flex:1;width:auto}
   #gal .gh{display:flex;justify-content:space-between;align-items:center;font-size:18px;font-weight:600;margin-bottom:10px}
   #gal .gs{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:14px;font-size:14px}
   #galList{display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:12px}
@@ -65,7 +71,7 @@
   .gc img{width:100%;aspect-ratio:4/3;object-fit:contain;background:#fff;border-radius:8px}
   .gc .nm2{font-size:14px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
   .gc .sz{font-size:12px;color:#aaa}
-  .gc .row2{display:flex;gap:6px}.gc .row2 button{flex:1;font-size:13px;padding:6px}
+  .gc .row2{display:flex;flex-wrap:wrap;gap:6px}.gc .row2 button{flex:1;font-size:13px;padding:6px}
   #tfbar,#adj{position:fixed;top:64px;left:50%;transform:translateX(-50%);display:flex;gap:8px;align-items:center;background:#1d1d21ee;color:#eee;border-radius:14px;padding:10px;z-index:4;font-size:13px}
   #adj{flex-direction:column;align-items:stretch;left:12px;transform:none;width:230px}
   #adj label{display:flex;justify-content:space-between;align-items:center;gap:8px}
@@ -116,6 +122,9 @@
 <div id="gal" class="hide"><div class="gh"><span>Gallery</span><button id="galX">Close</button></div>
   <div class="gs"><span>New painting:</span><button data-r="screen">Screen</button><button data-r="1:1">Square</button><button data-r="4:3">4:3</button><button data-r="3:4">3:4</button><button data-r="16:9">16:9</button><button data-r="9:16">9:16</button></div>
   <div id="galList"></div></div>
+<div id="tl" class="hide"><div class="th"><span id="tlname">Time-lapse</span><button id="tlX">Close</button></div>
+  <img id="tlimg" alt="Time-lapse frame">
+  <div class="tc"><button id="tlPlay">Play</button><input type="range" id="tlSeek" min="0" max="0" value="0"><span id="tlCount">0/0</span></div></div>
 <div id="saved">Saved</div>
 <div id="bmenu" class="hide"></div>
 <div id="amenu" class="hide">
@@ -235,7 +244,7 @@
   function putState(v,meta){ return kvPut([['g:'+pid,v],['m:'+pid,meta],['cur',pid]]); }
   async function getState(){ const cur=await kvGet('cur'); if(cur){ const s=await kvGet('g:'+cur); if(s){ s.pid=cur; return s; } }
     const s=await kvGet('drawing'); if(s)s.pid=null; return s; }
-  function thumbURL(){ const k=200/W, t=document.createElement('canvas'); t.width=200; t.height=Math.max(1,Math.round(H*k)); const x=t.getContext('2d'); x.scale(k,k); compositeInto(x); try{ return t.toDataURL('image/jpeg',0.6); }catch(e){ return ''; } }
+  function thumbURL(tw,q){ tw=tw||200; const k=tw/W, t=document.createElement('canvas'); t.width=200; t.height=Math.max(1,Math.round(H*k)); const x=t.getContext('2d'); x.scale(k,k); compositeInto(x); try{ return t.toDataURL('image/jpeg',q||0.6); }catch(e){ return ''; } }
   function layerBlob(l){ return new Promise(res=>{ try{ l.canvas.toBlob(b=>res(b),'image/png'); }catch(e){ res(null); } }); }
   let saving=false, again=false;
   async function saveNow(){
@@ -248,6 +257,7 @@
       if(!pid)pid='p'+Date.now().toString(36);
       const ts=Date.now();
       await putState({v:2,w:W,h:H,custom:!!custom,name:curName,ts:ts,counter:counter,active:layers.indexOf(active),layers:ls},{id:pid,name:curName,ts:ts,w:W,h:H,thumb:thumbURL()});
+      tlChain=tlChain.then(captureFrame).catch(()=>{});
       const el=$('saved'); el.style.opacity=1; clearTimeout(el._t); el._t=setTimeout(()=>{el.style.opacity=0;},1200);
     }catch(e){}
     saving=false;
@@ -597,6 +607,28 @@
     const i=layers.indexOf(active); layers.splice(i+1,0,l); active=l; undo=[];redo=[]; relayer(); renderList(); scheduleSave();
     setSel(null); tool='select'; refreshToolUI(); tfStartMode(); };
 
+
+  // --- time-lapse: a small frame is kept after each save, replay from the Gallery ---
+  let tlChain=Promise.resolve(); const tlMeta={}; const pad=n=>String(n).padStart(4,'0');
+  async function tlGet(id){ if(!tlMeta[id]){ const m=await kvGet('tm:'+id); tlMeta[id]=m?{n:m.n,stride:m.stride||1,tick:m.tick||0,last:null}:{n:0,stride:1,tick:0,last:null}; } return tlMeta[id]; }
+  async function captureFrame(){ if(!pid||!W)return; const id=pid, m=await tlGet(id); m.tick++; if(m.tick%m.stride)return;
+    const url=thumbURL(480,0.65); if(!url||url===m.last)return; m.last=url;
+    await kvPut([['f:'+id+':'+pad(m.n),url],['tm:'+id,{n:m.n+1,stride:m.stride,tick:m.tick}]]); m.n++;
+    if(m.n>=240){ const keep=[]; for(let i=0;i<m.n;i+=2){ const f=await kvGet('f:'+id+':'+pad(i)); if(f)keep.push(f); }
+      const old=[]; for(let i=0;i<m.n;i++)old.push('f:'+id+':'+pad(i)); await kvDel(old);
+      await kvPut(keep.map((f,i)=>['f:'+id+':'+pad(i),f]).concat([['tm:'+id,{n:keep.length,stride:m.stride*2,tick:0}]])); m.n=keep.length; m.stride*=2; m.tick=0; } }
+  async function dropFrames(id){ const m=await kvGet('tm:'+id); const keys=['tm:'+id]; if(m)for(let i=0;i<m.n;i++)keys.push('f:'+id+':'+pad(i)); await kvDel(keys); delete tlMeta[id]; }
+  let tlFrames=[], tlTimer=null, tlPos=0;
+  function tlShow(i){ tlPos=i; $('tlimg').src=tlFrames[i]||''; $('tlSeek').value=i; $('tlCount').textContent=(tlFrames.length?i+1:0)+'/'+tlFrames.length; }
+  function tlStop(){ clearInterval(tlTimer); tlTimer=null; $('tlPlay').textContent='Play'; }
+  function tlStart(){ if(tlFrames.length<2)return; if(tlPos>=tlFrames.length-1)tlShow(0); $('tlPlay').textContent='Pause';
+    tlTimer=setInterval(()=>{ if(tlPos>=tlFrames.length-1){ tlStop(); return; } tlShow(tlPos+1); },Math.max(40,Math.min(160,8000/tlFrames.length))); }
+  async function openReplay(id,name){ await flushSave(); const m=await kvGet('tm:'+id); tlFrames=[]; $('tlname').textContent='Time-lapse: '+name; $('tl').classList.remove('hide'); $('tlCount').textContent='loading...';
+    const n=m?m.n:0; for(let i=0;i<n;i++){ const f=await kvGet('f:'+id+':'+pad(i)); if(f)tlFrames.push(f); }
+    $('tlSeek').max=Math.max(0,tlFrames.length-1); if(!tlFrames.length){ $('tlimg').removeAttribute('src'); $('tlCount').textContent='No frames yet. Frames are recorded as you paint.'; return; } tlShow(0); tlStart(); }
+  $('tlPlay').onclick=()=>{ if(tlTimer)tlStop(); else tlStart(); };
+  $('tlSeek').oninput=()=>{ tlStop(); tlShow(+$('tlSeek').value); };
+  $('tlX').onclick=()=>{ tlStop(); $('tl').classList.add('hide'); };
   // --- gallery and canvas sizes ---
   const sleep=ms=>new Promise(r=>setTimeout(r,ms));
   async function flushSave(){ clearTimeout(saveT); while(saving)await sleep(30); await saveNow(); while(saving)await sleep(30); }
@@ -613,13 +645,13 @@
       const im=document.createElement('img'); im.src=m.thumb||''; im.alt=m.name; const nm=document.createElement('div'); nm.className='nm2'; nm.textContent=m.name+(m.id===pid?' (open)':'');
       const sz=document.createElement('div'); sz.className='sz'; sz.textContent=m.w+' x '+m.h+' px';
       const r=document.createElement('div'); r.className='row2'; const o=document.createElement('button'), rn=document.createElement('button'), d=document.createElement('button');
-      o.textContent='Open'; rn.textContent='Rename'; d.textContent='Delete';
+      o.textContent='Open'; rn.textContent='Rename'; d.textContent='Delete'; const rp=document.createElement('button'); rp.textContent='Replay'; rp.onclick=()=>openReplay(m.id,m.name);
       o.onclick=async()=>{ if(m.id!==pid){ await flushSave(); const st=await kvGet('g:'+m.id); if(!st)return; st.pid=m.id; await loadSaved(st); await kvPut([['cur',m.id]]); } $('gal').classList.add('hide'); };
       rn.onclick=async()=>{ const nn=prompt('Name this painting',m.name); if(!nn||!nn.trim())return; const n2=nn.trim().slice(0,40); m.name=n2; await kvPut([['m:'+m.id,m]]);
         const st=await kvGet('g:'+m.id); if(st){ st.name=n2; await kvPut([['g:'+m.id,st]]); } if(m.id===pid)curName=n2; refreshGallery(); };
       let arm=false; d.onclick=async()=>{ if(!arm){ arm=true; d.textContent='Sure?'; setTimeout(()=>{ arm=false; d.textContent='Delete'; },2500); return; }
-        await kvDel(['g:'+m.id,'m:'+m.id]); if(m.id===pid){ pid=null; const rest=((await kvMetas())||[]).sort((a,b)=>b.ts-a.ts)[0]; if(rest){ const st=await kvGet('g:'+rest.id); st.pid=rest.id; await loadSaved(st); await kvPut([['cur',rest.id]]); } else await newPainting(null); } refreshGallery(); };
-      r.appendChild(o); r.appendChild(rn); r.appendChild(d); c.appendChild(im); c.appendChild(nm); c.appendChild(sz); c.appendChild(r); list.appendChild(c); }); }
+        await kvDel(['g:'+m.id,'m:'+m.id]); await dropFrames(m.id); if(m.id===pid){ pid=null; const rest=((await kvMetas())||[]).sort((a,b)=>b.ts-a.ts)[0]; if(rest){ const st=await kvGet('g:'+rest.id); st.pid=rest.id; await loadSaved(st); await kvPut([['cur',rest.id]]); } else await newPainting(null); } refreshGallery(); };
+      r.appendChild(o); r.appendChild(rp); r.appendChild(rn); r.appendChild(d); c.appendChild(im); c.appendChild(nm); c.appendChild(sz); c.appendChild(r); list.appendChild(c); }); }
   $('galBtn').onclick=async()=>{ $('amenu').classList.add('hide'); await flushSave(); $('gal').classList.remove('hide'); refreshGallery(); };
   $('galX').onclick=()=>$('gal').classList.add('hide');
   document.querySelectorAll('#gal .gs button').forEach(b=>b.onclick=async()=>{ await newPainting(b.dataset.r); $('gal').classList.add('hide'); });
